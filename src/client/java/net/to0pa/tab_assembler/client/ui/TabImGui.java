@@ -32,6 +32,10 @@ public final class TabImGui {
                     TabAssembler.id("button_primary_highlighted"),
                     TabAssembler.id("button_primary_disabled")
             )
+            .toggle(
+                    TabAssembler.id("toggle_on"),
+                    TabAssembler.id("toggle_off")
+            )
             .build()
             .withFont(ImGuiFont.minecraft());
 
@@ -40,6 +44,7 @@ public final class TabImGui {
     public static final ResourceLocation SPRITE_TAB_FRAME = TabAssembler.id("tab_frame");
     public static final ResourceLocation SPRITE_TAB_TILE = TabAssembler.id("tab_tile");
     public static final ResourceLocation SPRITE_TAB_TILE_HOVERED = TabAssembler.id("tab_tile_hovered");
+    public static final ResourceLocation SPRITE_MASCOT = TabAssembler.id("mascot");
 
     public static final ImGuiIcon ICON_MOVE = ImGuiIcon.of(TabAssembler.id("icon_move"));
     public static final ImGuiIcon ICON_EDIT = ImGuiIcon.PEN;

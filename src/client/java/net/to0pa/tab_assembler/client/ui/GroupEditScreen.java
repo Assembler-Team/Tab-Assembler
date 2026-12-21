@@ -207,11 +207,11 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         TabImGui.drawGroupPreview(drawList, x + 6.0F * unit, curY + 6.0F * unit, 26.0F * unit, rgb(), iconStack, unit);
         String previewName = nameField.get().isBlank() ? target.id() : nameField.get();
         float nameX = x + 38.0F * unit;
-        drawList.pushClipRect(nameX, curY + 4.0F * unit, x + width - 6.0F * unit, curY + previewH - 4.0F * unit, true);
+        float nameW = Math.max(1.0F, (x + width - 6.0F * unit) - nameX);
         ImGuiText.of(Component.literal(previewName))
                 .withColor(TabImGui.LIGHT_TEXT)
+                .scrolling(nameW)
                 .draw(drawList, nameX, curY + 14.0F * unit);
-        drawList.popClipRect();
         curY += previewH + 8.0F * unit;
 
         // Name field

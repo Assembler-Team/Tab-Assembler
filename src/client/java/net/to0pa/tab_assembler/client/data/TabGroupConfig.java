@@ -22,7 +22,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations) {
+public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations,
+                             RecognitionAlgorithm recognitionAlgorithm) {
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
             .disableHtmlEscaping()
@@ -32,7 +33,10 @@ public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations) {
             TabGroup.CODEC.listOf().fieldOf("groups").forGetter(TabGroupConfig::groups),
             Codec.BOOL.optionalFieldOf("disable_animations")
                     .xmap(opt -> opt.orElse(false), Optional::of)
-                    .forGetter(TabGroupConfig::disableAnimations)
+                    .forGetter(TabGroupConfig::disableAnimations),
+            RecognitionAlgorithm.CODEC.optionalFieldOf("recognition_algorithm")
+                    .xmap(opt -> opt.orElse(RecognitionAlgorithm.NAIVE_BAYES), Optional::of)
+                    .forGetter(TabGroupConfig::recognitionAlgorithm)
     ).apply(instance, TabGroupConfig::new));
 
     public static Path configPath() {
@@ -84,6 +88,7 @@ public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations) {
         JsonObject raw = encoded.getAsJsonObject();
         JsonObject root = new JsonObject();
         copyKey(raw, root, "disable_animations");
+        copyKey(raw, root, "recognition_algorithm");
 
         JsonArray orderedGroups = new JsonArray();
         JsonElement rawGroups = raw.get("groups");

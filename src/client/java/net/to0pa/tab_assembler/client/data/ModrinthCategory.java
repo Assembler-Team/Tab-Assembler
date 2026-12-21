@@ -14,15 +14,15 @@ import java.util.Locale;
  * land in meaningful creative tab groups.
  */
 public enum ModrinthCategory {
+    WORLDGEN("worldgen", "Worldgen", "oak_sapling", 0x2E7D32),
     TECHNOLOGY("technology", "Technology", "redstone", 0xC0392B),
     MAGIC("magic", "Magic", "enchanting_table", 0x8E44AD),
-    FOOD("food", "Food", "apple", 0xD9534F),
     DECORATION("decoration", "Decoration", "lantern", 0xD65DB1),
+    FOOD("food", "Food", "apple", 0xD9534F),
     EQUIPMENT("equipment", "Equipment", "diamond_chestplate", 0x5B7C99),
     MOBS("mobs", "Mobs", "bone", 0x7D9B3A),
     STORAGE("storage", "Storage", "barrel", 0xA66E38),
     TRANSPORTATION("transportation", "Transportation", "minecart", 0x2E86AB),
-    WORLDGEN("worldgen", "Worldgen", "oak_sapling", 0x2E7D32),
     ADVENTURE("adventure", "Adventure", "filled_map", 0xC97A2B),
     ECONOMY("economy", "Economy", "emerald", 0x27AE60),
     GAME_MECHANICS("game-mechanics", "Mechanics", "comparator", 0xB7410E),
@@ -67,6 +67,14 @@ public enum ModrinthCategory {
 
     public TabGroup createGroup(List<ResourceLocation> tabs) {
         return new TabGroup(groupId(), displayName(), iconItem, color, tabs);
+    }
+
+    public static @Nullable ModrinthCategory pickBest(ModrinthTagResolver.@Nullable ModrinthProjectTags tags) {
+        if (tags == null || tags.isEmpty()) {
+            return null;
+        }
+        ModrinthCategory primary = pickBest(tags.primary());
+        return primary != null ? primary : pickBest(tags.additional());
     }
 
     public static @Nullable ModrinthCategory pickBest(Collection<String> rawTags) {

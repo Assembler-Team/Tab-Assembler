@@ -20,11 +20,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -32,29 +30,35 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ModrinthTagResolver {
+    public record ModrinthProjectTags(Set<String> primary, Set<String> additional) {
+        public boolean isEmpty() {
+            return primary.isEmpty() && additional.isEmpty();
+        }
+    }
+
     private static final String API_BASE = "https://api.modrinth.com/v2";
     private static final String USER_AGENT = "To0pa/TabAssembler/0.1.0";
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_SLUG_FALLBACKS = 20;
 
-    private static final Map<String, ModrinthCategory> SESSION_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, ModrinthProjectTags> SESSION_CACHE = new ConcurrentHashMap<>();
     private static final Set<String> SESSION_MISSES = ConcurrentHashMap.newKeySet();
 
     private ModrinthTagResolver() {
     }
 
-    public static @Nullable ModrinthCategory cached(String modId) {
+    public static @Nullable ModrinthProjectTags cached(String modId) {
         return SESSION_CACHE.get(modId);
     }
 
-    public static CompletableFuture<Map<String, ModrinthCategory>> resolveAsync(Set<String> modIds) {
+    public static CompletableFuture<Map<String, ModrinthProjectTags>> resolveAsync(Set<String> modIds) {
         Set<String> toLookup = new HashSet<>();
-        Map<String, ModrinthCategory> initial = new HashMap<>();
+        Map<String, ModrinthProjectTags> initial = new HashMap<>();
         for (String modId : modIds) {
             if ("minecraft".equals(modId) || TabAssembler.MOD_ID.equals(modId)) {
                 continue;
             }
-            ModrinthCategory cached = SESSION_CACHE.get(modId);
+            ModrinthProjectTags cached = SESSION_CACHE.get(modId);
             if (cached != null) {
                 initial.put(modId, cached);
             } else if (!SESSION_MISSES.contains(modId)) {
@@ -66,7 +70,7 @@ public final class ModrinthTagResolver {
         }
 
         return CompletableFuture.supplyAsync(() -> {
-            Map<String, ModrinthCategory> result = new HashMap<>(initial);
+            Map<String, ModrinthProjectTags> result = new HashMap<>(initial);
             try {
                 HttpClient client = HttpClient.newBuilder()
                         .connectTimeout(TIMEOUT)
@@ -91,12 +95,12 @@ public final class ModrinthTagResolver {
                 }
 
                 if (!modIdToProjectId.isEmpty()) {
-                    Map<String, ModrinthCategory> projectCategories = queryProjectsBatch(client, new HashSet<>(modIdToProjectId.values()));
+                    Map<String, ModrinthProjectTags> projectTags = queryProjectsBatch(client, new HashSet<>(modIdToProjectId.values()));
                     for (Map.Entry<String, String> entry : modIdToProjectId.entrySet()) {
-                        ModrinthCategory cat = projectCategories.get(entry.getValue());
-                        if (cat != null) {
-                            result.put(entry.getKey(), cat);
-                            SESSION_CACHE.put(entry.getKey(), cat);
+                        ModrinthProjectTags tags = projectTags.get(entry.getValue());
+                        if (tags != null && !tags.isEmpty()) {
+                            result.put(entry.getKey(), tags);
+                            SESSION_CACHE.put(entry.getKey(), tags);
                         }
                     }
                 }
@@ -111,19 +115,19 @@ public final class ModrinthTagResolver {
                         break;
                     }
                     fallbackCount++;
-                    ModrinthCategory cat = queryProjectBySlug(client, modId);
-                    if (cat == null && modId.contains("_")) {
-                        cat = queryProjectBySlug(client, modId.replace('_', '-'));
+                    ModrinthProjectTags tags = queryProjectBySlug(client, modId);
+                    if (tags == null && modId.contains("_")) {
+                        tags = queryProjectBySlug(client, modId.replace('_', '-'));
                     }
-                    if (cat != null) {
-                        result.put(modId, cat);
-                        SESSION_CACHE.put(modId, cat);
+                    if (tags != null && !tags.isEmpty()) {
+                        result.put(modId, tags);
+                        SESSION_CACHE.put(modId, tags);
                     } else {
                         SESSION_MISSES.add(modId);
                     }
                 }
             } catch (Exception e) {
-                TabAssembler.LOGGER.info("Skipping Modrinth tag auto-sort (offline or API unavailable): {}", e.getMessage());
+                TabAssembler.LOGGER.info("Skipping Modrinth tag lookup (offline or API unavailable): {}", e.getMessage());
             }
             return result;
         });
@@ -166,7 +170,7 @@ public final class ModrinthTagResolver {
         }
     }
 
-    private static Map<String, ModrinthCategory> queryProjectsBatch(HttpClient client, Set<String> projectIds)
+    private static Map<String, ModrinthProjectTags> queryProjectsBatch(HttpClient client, Set<String> projectIds)
             throws IOException, InterruptedException {
         if (projectIds.isEmpty()) {
             return Collections.emptyMap();
@@ -191,7 +195,7 @@ public final class ModrinthTagResolver {
         if (!parsed.isJsonArray()) {
             return Collections.emptyMap();
         }
-        Map<String, ModrinthCategory> out = new HashMap<>();
+        Map<String, ModrinthProjectTags> out = new HashMap<>();
         for (JsonElement elem : parsed.getAsJsonArray()) {
             if (!elem.isJsonObject()) {
                 continue;
@@ -200,15 +204,15 @@ public final class ModrinthTagResolver {
             if (!proj.has("id") || !proj.get("id").isJsonPrimitive()) {
                 continue;
             }
-            ModrinthCategory cat = extractCategory(proj);
-            if (cat != null) {
-                out.put(proj.get("id").getAsString(), cat);
+            ModrinthProjectTags tags = extractTags(proj);
+            if (!tags.isEmpty()) {
+                out.put(proj.get("id").getAsString(), tags);
             }
         }
         return out;
     }
 
-    private static @Nullable ModrinthCategory queryProjectBySlug(HttpClient client, String slug) {
+    private static @Nullable ModrinthProjectTags queryProjectBySlug(HttpClient client, String slug) {
         try {
             String safeSlug = URLEncoder.encode(slug, StandardCharsets.UTF_8);
             HttpRequest request = HttpRequest.newBuilder()
@@ -229,29 +233,33 @@ public final class ModrinthTagResolver {
             if (proj.has("project_type") && !"mod".equals(proj.get("project_type").getAsString())) {
                 return null;
             }
-            return extractCategory(proj);
+            return extractTags(proj);
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    private static @Nullable ModrinthCategory extractCategory(JsonObject project) {
-        List<String> tags = new ArrayList<>();
+    private static ModrinthProjectTags extractTags(JsonObject project) {
+        Set<String> primary = new HashSet<>();
+        Set<String> additional = new HashSet<>();
         if (project.has("categories") && project.get("categories").isJsonArray()) {
             for (JsonElement e : project.getAsJsonArray("categories")) {
                 if (e.isJsonPrimitive()) {
-                    tags.add(e.getAsString());
+                    primary.add(e.getAsString().toLowerCase(Locale.ROOT));
                 }
             }
         }
         if (project.has("additional_categories") && project.get("additional_categories").isJsonArray()) {
             for (JsonElement e : project.getAsJsonArray("additional_categories")) {
                 if (e.isJsonPrimitive()) {
-                    tags.add(e.getAsString());
+                    String tag = e.getAsString().toLowerCase(Locale.ROOT);
+                    if (!primary.contains(tag)) {
+                        additional.add(tag);
+                    }
                 }
             }
         }
-        return ModrinthCategory.pickBest(tags);
+        return new ModrinthProjectTags(primary, additional);
     }
 
     private static @Nullable String sha512Hex(Path path) {

@@ -27,6 +27,7 @@ public final class TabGroupManager {
     private boolean userEdited;
     private boolean initialModrinthLookupStarted;
     private boolean disableAnimations;
+    private RecognitionAlgorithm recognitionAlgorithm = RecognitionAlgorithm.NAIVE_BAYES;
 
     private @Nullable String openGroupId;
     private final Map<String, ResourceLocation> lastTabPerGroup = new HashMap<>();
@@ -54,6 +55,7 @@ public final class TabGroupManager {
             groups.clear();
             if (loaded != null) {
                 this.disableAnimations = loaded.disableAnimations();
+                this.recognitionAlgorithm = loaded.recognitionAlgorithm();
             }
             if (loaded != null && !loaded.groups().isEmpty()) {
                 for (TabGroup g : loaded.groups()) {
@@ -62,7 +64,9 @@ public final class TabGroupManager {
             } else {
                 groups.addAll(createDefaultGroups(Map.of()));
                 save();
-                startInitialModrinthSetup();
+                if (this.recognitionAlgorithm == RecognitionAlgorithm.MODRINTH) {
+                    startInitialModrinthSetup();
+                }
             }
         }
         reconcileWithActiveTabs();
@@ -98,6 +102,10 @@ public final class TabGroupManager {
     }
 
     public void resolveDefaultGroupsAsync(Consumer<List<TabGroup>> onReady) {
+        if (recognitionAlgorithm == RecognitionAlgorithm.NAIVE_BAYES) {
+            onReady.accept(createDefaultGroups(Map.of()));
+            return;
+        }
         Set<String> modIds = collectNonVanillaModIds();
         if (modIds.isEmpty()) {
             onReady.accept(createDefaultGroups(Map.of()));
@@ -122,20 +130,21 @@ public final class TabGroupManager {
     }
 
     public List<TabGroup> createDefaultGroups() {
-        Map<String, ModrinthCategory> cached = new HashMap<>();
+        Map<String, ModrinthTagResolver.ModrinthProjectTags> cached = new HashMap<>();
         for (String modId : collectNonVanillaModIds()) {
-            ModrinthCategory cat = ModrinthTagResolver.cached(modId);
-            if (cat != null) {
-                cached.put(modId, cat);
+            ModrinthTagResolver.ModrinthProjectTags tags = ModrinthTagResolver.cached(modId);
+            if (tags != null) {
+                cached.put(modId, tags);
             }
         }
         return createDefaultGroups(cached);
     }
 
-    public List<TabGroup> createDefaultGroups(Map<String, ModrinthCategory> modCategories) {
+    public List<TabGroup> createDefaultGroups(Map<String, ModrinthTagResolver.ModrinthProjectTags> modrinthTags) {
         List<ResourceLocation> vanillaTabs = new ArrayList<>();
-        Map<ModrinthCategory, List<ResourceLocation>> taggedTabs = new EnumMap<>(ModrinthCategory.class);
-        List<ResourceLocation> miscTabs = new ArrayList<>();
+        List<CreativeModeTab> modTabs = new ArrayList<>();
+        Map<CreativeModeTab, ResourceLocation> modTabIds = new HashMap<>();
+        Map<String, ModFileLocator.ModMeta> metaCache = new HashMap<>();
 
         for (CreativeModeTab tab : CreativeModeTabs.allTabs()) {
             if (isSpecialTab(tab)) {
@@ -148,12 +157,52 @@ public final class TabGroupManager {
             if ("minecraft".equals(id.getNamespace())) {
                 vanillaTabs.add(id);
             } else {
-                ModrinthCategory category = modCategories.get(id.getNamespace());
-                if (category != null) {
-                    taggedTabs.computeIfAbsent(category, k -> new ArrayList<>()).add(id);
-                } else {
-                    miscTabs.add(id);
-                }
+                modTabs.add(tab);
+                modTabIds.put(tab, id);
+                metaCache.computeIfAbsent(id.getNamespace(), ModFileLocator::readModMeta);
+            }
+        }
+
+        // Pass 1: Group popular mod ecosystems (Create + addons, Farmer's Delight + addons, AE2, etc.)
+        Map<ModEcosystem, List<ResourceLocation>> ecosystemCandidates = new EnumMap<>(ModEcosystem.class);
+        Map<ResourceLocation, ModEcosystem> tabToEcosystem = new HashMap<>();
+        for (CreativeModeTab tab : modTabs) {
+            ResourceLocation id = modTabIds.get(tab);
+            ModFileLocator.ModMeta meta = metaCache.getOrDefault(id.getNamespace(), ModFileLocator.ModMeta.empty(id.getNamespace()));
+            ModEcosystem eco = ModEcosystem.detect(id.getNamespace(), meta, tab.getDisplayName().getString());
+            if (eco != null) {
+                ecosystemCandidates.computeIfAbsent(eco, k -> new ArrayList<>()).add(id);
+                tabToEcosystem.put(id, eco);
+            }
+        }
+
+        Set<ModEcosystem> activeEcosystems = new HashSet<>();
+        for (Map.Entry<ModEcosystem, List<ResourceLocation>> entry : ecosystemCandidates.entrySet()) {
+            if (entry.getValue().size() >= entry.getKey().minTabsToCreate()) {
+                activeEcosystems.add(entry.getKey());
+            }
+        }
+
+        // Pass 2: Classify all remaining mod tabs according to the chosen recognition algorithm
+        Map<ModrinthCategory, List<ResourceLocation>> classifiedTabs = new EnumMap<>(ModrinthCategory.class);
+        List<ResourceLocation> miscTabs = new ArrayList<>();
+        for (CreativeModeTab tab : modTabs) {
+            ResourceLocation id = modTabIds.get(tab);
+            ModEcosystem eco = tabToEcosystem.get(id);
+            if (eco != null && activeEcosystems.contains(eco)) {
+                continue;
+            }
+            ModrinthCategory category;
+            if (recognitionAlgorithm == RecognitionAlgorithm.MODRINTH) {
+                category = ModrinthCategory.pickBest(modrinthTags.get(id.getNamespace()));
+            } else {
+                ModFileLocator.ModMeta meta = metaCache.getOrDefault(id.getNamespace(), ModFileLocator.ModMeta.empty(id.getNamespace()));
+                category = NaiveBayesTabClassifier.classify(tab, id, meta, null);
+            }
+            if (category != null) {
+                classifiedTabs.computeIfAbsent(category, k -> new ArrayList<>()).add(id);
+            } else {
+                miscTabs.add(id);
             }
         }
 
@@ -168,9 +217,19 @@ public final class TabGroupManager {
         defaults.add(new TabGroup(VANILLA_GROUP_ID, vanillaName, TabGroup.DEFAULT_VANILLA_ICON,
                 TabGroup.DEFAULT_VANILLA_COLOR, vanillaTabs));
 
-        // Only create Modrinth category groups if at least one installed mod has that tag
+        // Popular mod ecosystem groups (only created when matched)
+        for (ModEcosystem eco : ModEcosystem.values()) {
+            if (activeEcosystems.contains(eco)) {
+                List<ResourceLocation> tabs = ecosystemCandidates.get(eco);
+                if (tabs != null && !tabs.isEmpty()) {
+                    defaults.add(eco.createGroup(tabs));
+                }
+            }
+        }
+
+        // Category groups (only created when at least one tab classifies into that category)
         for (ModrinthCategory category : ModrinthCategory.values()) {
-            List<ResourceLocation> tabs = taggedTabs.get(category);
+            List<ResourceLocation> tabs = classifiedTabs.get(category);
             if (tabs != null && !tabs.isEmpty()) {
                 defaults.add(category.createGroup(tabs));
             }
@@ -265,7 +324,20 @@ public final class TabGroupManager {
     }
 
     public void save() {
-        TabGroupConfig.save(new TabGroupConfig(List.copyOf(groups), disableAnimations));
+        TabGroupConfig.save(new TabGroupConfig(List.copyOf(groups), disableAnimations, recognitionAlgorithm));
+    }
+
+    public RecognitionAlgorithm recognitionAlgorithm() {
+        ensureLoaded();
+        return recognitionAlgorithm;
+    }
+
+    public void setRecognitionAlgorithm(RecognitionAlgorithm recognitionAlgorithm) {
+        ensureLoaded();
+        if (this.recognitionAlgorithm != recognitionAlgorithm) {
+            this.recognitionAlgorithm = recognitionAlgorithm;
+            save();
+        }
     }
 
     public boolean isDisableAnimations() {

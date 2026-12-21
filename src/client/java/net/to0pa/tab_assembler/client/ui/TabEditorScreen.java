@@ -525,11 +525,12 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         TabImGui.drawGroupPreview(drawList, x + cardPad, y + cardPad, previewSize, group.color(), group.iconStack(), unit, cardAlpha);
 
         float infoX = x + cardPad + previewSize + 2.0F * unit;
-        float infoW = cardW - (infoX - x) - cardPad;
-        ImGuiText nameText = ImGuiText.of(group.displayName()).withColor(TabImGui.LIGHT_TEXT).withAlpha(cardAlpha);
-        drawList.pushClipRect(infoX, y + 4.0F * unit, infoX + infoW, y + 17.0F * unit, true);
+        float infoW = Math.max(1.0F, cardW - (infoX - x) - cardPad);
+        ImGuiText nameText = ImGuiText.of(group.displayName())
+                .withColor(TabImGui.LIGHT_TEXT)
+                .withAlpha(cardAlpha)
+                .scrolling(infoW);
         nameText.draw(drawList, infoX, y + cardPad);
-        drawList.popClipRect();
 
         if (!backdropOnly && clickMovingGroupId != null && !isClickMovingSource
                 && ImGui.isMouseHoveringRect(x, y, x + cardW, y + totalH)
@@ -792,8 +793,12 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 float gy = my - gh * 0.5F;
                 ImGuiSprite.of(TabImGui.SPRITE_GROUP_CARD).draw(fg, gx, gy, gw, gh);
                 TabImGui.drawGroupPreview(fg, gx + CARD_PAD * unit, gy + CARD_PAD * unit, 26.0F * unit, group.color(), group.iconStack(), unit);
-                ImGuiText.of(group.displayName()).withColor(TabImGui.LIGHT_TEXT)
-                        .draw(fg, gx + (CARD_PAD + 26.0F + 2.0F) * unit, gy + 14.0F * unit);
+                float dragNameX = gx + (CARD_PAD + 26.0F + 2.0F) * unit;
+                float dragNameW = Math.max(1.0F, gw - (dragNameX - gx) - CARD_PAD * unit);
+                ImGuiText.of(group.displayName())
+                        .withColor(TabImGui.LIGHT_TEXT)
+                        .scrolling(dragNameW)
+                        .draw(fg, dragNameX, gy + 14.0F * unit);
 
                 if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
                     groupAnim.computeIfAbsent(draggingGroupId, k -> new AnimPos())
