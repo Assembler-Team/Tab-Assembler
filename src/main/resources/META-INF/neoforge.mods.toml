@@ -1,0 +1,35 @@
+modLoader = "javafml"
+loaderVersion = "${loader_range}"
+license = "${license}"
+
+[[mods]]
+modId = "${id}"
+version = "${version}"
+displayName = "${name}"
+authors = "To0pa"
+description = "${description}"
+logoFile = "assets/tab_assembler/icon.png"
+
+[[mixins]]
+config = "tab_assembler.client.mixins.json"
+
+[[dependencies.${id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neoforge_range}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${id}]]
+modId = "assembler_core"
+type = "required"
+versionRange = "[0.1.6,)"
+ordering = "NONE"
+side = "CLIENT"

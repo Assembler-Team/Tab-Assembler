@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "${id}",
+  "version": "${version}",
+  "name": "${name}",
+  "description": "${description}",
+  "authors": [
+    {
+      "name": "To0pa",
+      "contact": {
+        "homepage": "https://to0pa.net/"
+      }
+    }
+  ],
+  "license": "${license}",
+  "icon": "assets/tab_assembler/icon.png",
+  "environment": "client",
+  "mixins": [
+    {
+      "config": "tab_assembler.client.mixins.json",
+      "environment": "client"
+    }
+  ],
+  "depends": {
+    "fabricloader": "${loader_range}",
+    "fabric-api": "*",
+    "assembler_core": ">=0.1.6",
+    "minecraft": "${minecraft}",
+    "java": ">=${java}"
+  }
+}

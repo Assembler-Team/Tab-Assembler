@@ -1,0 +1,33 @@
+modLoader = "javafml"
+loaderVersion = "${loader_range}"
+license = "${license}"
+
+[[mods]]
+modId = "${id}"
+version = "${version}"
+displayName = "${name}"
+authors = "To0pa"
+description = "${description}"
+logoFile = "assets/tab_assembler/icon.png"
+displayTest = "IGNORE_ALL_VERSION"
+
+[[dependencies.${id}]]
+modId = "forge"
+mandatory = true
+versionRange = "${loader_range}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${id}]]
+modId = "minecraft"
+mandatory = true
+versionRange = "${minecraft}"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.${id}]]
+modId = "assembler_core"
+mandatory = true
+versionRange = "[0.1.6,)"
+ordering = "NONE"
+side = "CLIENT"

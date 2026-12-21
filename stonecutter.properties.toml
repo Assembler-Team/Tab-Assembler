@@ -1,0 +1,73 @@
+# See https://stonecutter.kikugie.dev/wiki/v2/reference/gradle-api/structured-properties
+mod.id = "tab_assembler"
+mod.name = "Tab Assembler"
+mod.group = "net.to0pa"
+mod.version = "0.1.0"
+mod.description = "Organize Minecraft creative tabs into customizable groups."
+mod.license = "Read attached LICENSE.md"
+
+publish.status = "beta"
+publish.dry_run = true
+publish.modrinth = false
+publish.modrinth_id = ""
+publish.curseforge = false
+publish.curseforge_id = ""
+publish.github = false
+publish.maven = false
+publish.maven_url = "https://maven.macuguita.com/snapshots"
+
+deps.fabric_loader = "0.20.1"
+loomx.loom_version = "1.20-SNAPSHOT"
+deps.mixin = "0.8.5"
+deps.mixinextras = "0.5.5"
+deps.jspecify = "1.0.0"
+
+[fabric]
+mod.loader_range = ">=0.20.1"
+
+["1.21.1"]
+mod.mc_releases = ["1.21.1"]
+mod.pack_format = "34"
+deps.assembler_core = "0.1.6+1.21.1"
+
+[fabric."1.21.1"]
+mod.mc_compat = "~1.21.1"
+deps.fabric_api = "0.116.18+1.21.1"
+deps.creative_tab_api = "fabric-item-group-api-v1"
+
+[neoforge."1.21.1"]
+mod.mc_compat = "[1.21.1,1.21.2)"
+mod.loader_range = "[4,)"
+mod.neoforge_range = "[21.1,)"
+deps.neo_loader = "21.1.267"
+
+["1.20.1"]
+mod.mc_releases = ["1.20.1"]
+mod.pack_format = "15"
+deps.assembler_core = "0.1.6+1.20.1"
+
+[fabric."1.20.1"]
+mod.mc_compat = "~1.20.1"
+deps.fabric_api = "0.92.12+1.20.1"
+deps.creative_tab_api = "fabric-item-group-api-v1"
+
+[forge."1.20.1"]
+mod.mc_compat = "[1.20.1,1.20.2)"
+mod.loader_range = "[47,)"
+deps.forge_loader = "1.20.1-47.4.29"
+
+["26.1.2"]
+mod.mc_releases = ["26.1.2", "26.1.1", "26.1"]
+mod.pack_format = "75"
+deps.assembler_core = "0.1.6+26.1.2"
+
+[fabric."26.1.2"]
+mod.mc_compat = ">=26.1 <=26.1.2"
+deps.fabric_api = "0.155.4+26.1.2"
+deps.creative_tab_api = "fabric-creative-tab-api-v1"
+
+[neoforge."26.1.2"]
+mod.mc_compat = "[26.1,26.1.2]"
+mod.loader_range = "[1,)"
+mod.neoforge_range = "[26.1,)"
+deps.neo_loader = "26.1.2.130"
