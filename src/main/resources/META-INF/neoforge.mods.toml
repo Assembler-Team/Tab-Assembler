@@ -30,6 +30,6 @@ side = "CLIENT"
 [[dependencies.${id}]]
 modId = "assembler_core"
 type = "required"
-versionRange = "[0.1.6,)"
+versionRange = "[1.0.1,)"
 ordering = "NONE"
 side = "CLIENT"

@@ -10,12 +10,12 @@ import com.macuguita.assembler_core.client.api.widget.ImGuiButton;
 import com.macuguita.assembler_core.client.api.widget.ImGuiButtonStyle;
 import com.macuguita.assembler_core.client.api.widget.ImGuiIcon;
 import com.macuguita.assembler_core.client.api.widget.ImGuiPanel;
-import imgui.ImDrawList;
-import imgui.ImGui;
-import imgui.flag.ImGuiCol;
-import imgui.flag.ImGuiCond;
-import imgui.flag.ImGuiStyleVar;
-import imgui.flag.ImGuiWindowFlags;
+import com.macuguita.imgui.ImDrawList;
+import com.macuguita.imgui.ImGui;
+import com.macuguita.imgui.flag.ImGuiCol;
+import com.macuguita.imgui.flag.ImGuiCond;
+import com.macuguita.imgui.flag.ImGuiStyleVar;
+import com.macuguita.imgui.flag.ImGuiWindowFlags;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -45,6 +45,8 @@ public final class TabImGui {
     public static final ResourceLocation SPRITE_TAB_TILE = TabAssembler.id("tab_tile");
     public static final ResourceLocation SPRITE_TAB_TILE_HOVERED = TabAssembler.id("tab_tile_hovered");
     public static final ResourceLocation SPRITE_MASCOT = TabAssembler.id("mascot");
+    public static final ResourceLocation SPRITE_PICKER_GROUP_FOLDER = TabAssembler.id("picker_group_folder");
+    public static final ResourceLocation SPRITE_GROUP_BACK_ARROW = TabAssembler.id("group_back_arrow");
 
     public static final ImGuiIcon ICON_MOVE = ImGuiIcon.of(TabAssembler.id("icon_move"));
     public static final ImGuiIcon ICON_EDIT = ImGuiIcon.PEN;

@@ -2,6 +2,8 @@ package net.to0pa.tab_assembler.client.ui;
 
 import com.macuguita.assembler_core.client.api.ImGuiScaling;
 import com.macuguita.assembler_core.client.api.ImGuiScreen;
+import com.macuguita.assembler_core.client.api.picker.ImGuiPickerScreen;
+import com.macuguita.assembler_core.client.api.picker.ItemPickerScreen;
 import com.macuguita.assembler_core.client.api.render.ImGuiSprite;
 import com.macuguita.assembler_core.client.api.render.ImGuiText;
 import com.macuguita.assembler_core.client.api.render.ImGuiTexture;
@@ -11,13 +13,13 @@ import com.macuguita.assembler_core.client.api.widget.ImGuiButton;
 import com.macuguita.assembler_core.client.api.widget.ImGuiButtonStyle;
 import com.macuguita.assembler_core.client.api.widget.ImGuiPanel;
 import com.macuguita.assembler_core.client.api.widget.ImGuiWidgets;
-import imgui.ImDrawList;
-import imgui.ImGui;
-import imgui.flag.ImGuiCond;
-import imgui.flag.ImGuiMouseButton;
-import imgui.flag.ImGuiStyleVar;
-import imgui.flag.ImGuiWindowFlags;
-import imgui.type.ImString;
+import com.macuguita.imgui.ImDrawList;
+import com.macuguita.imgui.ImGui;
+import com.macuguita.imgui.flag.ImGuiCond;
+import com.macuguita.imgui.flag.ImGuiMouseButton;
+import com.macuguita.imgui.flag.ImGuiStyleVar;
+import com.macuguita.imgui.flag.ImGuiWindowFlags;
+import com.macuguita.imgui.type.ImString;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -31,7 +33,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.Locale;
 
-public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backdrop {
+public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backdrop, ImGuiPickerScreen.Backdrop {
     private static final ResourceLocation COLOR_PICKER_TEX = TabAssembler.id("textures/gui/ui/color_picker.png");
     private static final ResourceLocation COLOR_SELECTORS_TEX = TabAssembler.id("textures/gui/ui/color_selectors.png");
 
@@ -404,7 +406,11 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         pendingAction = () -> {
             if (minecraft != null) {
                 focusRequested = true;
-                minecraft.setScreen(new ItemPickerScreen(this, id -> selectedIcon = id));
+                minecraft.setScreen(ItemPickerScreen.items(this, pick -> {
+                    if (!pick.stack().isEmpty()) {
+                        selectedIcon = RegistryCompat.getItemId(pick.stack().getItem());
+                    }
+                }));
             }
         };
     }

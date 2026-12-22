@@ -28,7 +28,7 @@ mod.loader_range = ">=0.20.1"
 ["1.21.1"]
 mod.mc_releases = ["1.21.1"]
 mod.pack_format = "34"
-deps.assembler_core = "0.1.6+1.21.1"
+deps.assembler_core = "1.0.1+1.21.1"
 
 [fabric."1.21.1"]
 mod.mc_compat = "~1.21.1"
@@ -44,7 +44,7 @@ deps.neo_loader = "21.1.267"
 ["1.20.1"]
 mod.mc_releases = ["1.20.1"]
 mod.pack_format = "15"
-deps.assembler_core = "0.1.6+1.20.1"
+deps.assembler_core = "1.0.1+1.20.1"
 
 [fabric."1.20.1"]
 mod.mc_compat = "~1.20.1"
@@ -59,7 +59,7 @@ deps.forge_loader = "1.20.1-47.4.29"
 ["26.1.2"]
 mod.mc_releases = ["26.1.2", "26.1.1", "26.1"]
 mod.pack_format = "75"
-deps.assembler_core = "0.1.6+26.1.2"
+deps.assembler_core = "1.0.1+26.1.2"
 
 [fabric."26.1.2"]
 mod.mc_compat = ">=26.1 <=26.1.2"
