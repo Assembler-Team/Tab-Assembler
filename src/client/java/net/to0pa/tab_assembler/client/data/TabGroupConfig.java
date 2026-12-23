@@ -10,6 +10,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.client.Minecraft;
+import net.minecraft.resources.ResourceLocation;
 import net.to0pa.tab_assembler.TabAssembler;
 import org.jspecify.annotations.Nullable;
 
@@ -22,7 +23,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations,
+public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hiddenTabs,
+                             List<CustomTab> customTabs, boolean animations, boolean soberTabs,
                              RecognitionAlgorithm recognitionAlgorithm) {
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
@@ -31,13 +33,24 @@ public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations,
 
     public static final Codec<TabGroupConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             TabGroup.CODEC.listOf().fieldOf("groups").forGetter(TabGroupConfig::groups),
-            Codec.BOOL.optionalFieldOf("disable_animations")
+            ResourceLocation.CODEC.listOf().optionalFieldOf("hidden_tabs")
+                    .xmap(opt -> opt.orElse(List.of()), Optional::of)
+                    .forGetter(TabGroupConfig::hiddenTabs),
+            CustomTab.CODEC.listOf().optionalFieldOf("custom_tabs")
+                    .xmap(opt -> opt.orElse(List.of()), Optional::of)
+                    .forGetter(TabGroupConfig::customTabs),
+            Codec.BOOL.optionalFieldOf("animations").forGetter(cfg -> Optional.of(cfg.animations())),
+            Codec.BOOL.optionalFieldOf("disable_animations").forGetter(cfg -> Optional.empty()),
+            Codec.BOOL.optionalFieldOf("sober_tabs")
                     .xmap(opt -> opt.orElse(false), Optional::of)
-                    .forGetter(TabGroupConfig::disableAnimations),
+                    .forGetter(TabGroupConfig::soberTabs),
             RecognitionAlgorithm.CODEC.optionalFieldOf("recognition_algorithm")
                     .xmap(opt -> opt.orElse(RecognitionAlgorithm.NAIVE_BAYES), Optional::of)
                     .forGetter(TabGroupConfig::recognitionAlgorithm)
-    ).apply(instance, TabGroupConfig::new));
+    ).apply(instance, (groups, hiddenTabs, customTabs, animationsOpt, legacyDisableOpt, soberTabs, algo) -> {
+        boolean animations = animationsOpt.orElseGet(() -> !legacyDisableOpt.orElse(false));
+        return new TabGroupConfig(groups, hiddenTabs, customTabs, animations, soberTabs, algo);
+    }));
 
     public static Path configPath() {
         return Minecraft.getInstance().gameDirectory.toPath()
@@ -87,7 +100,8 @@ public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations,
         }
         JsonObject raw = encoded.getAsJsonObject();
         JsonObject root = new JsonObject();
-        copyKey(raw, root, "disable_animations");
+        copyKey(raw, root, "animations");
+        copyKey(raw, root, "sober_tabs");
         copyKey(raw, root, "recognition_algorithm");
 
         JsonArray orderedGroups = new JsonArray();
@@ -109,6 +123,26 @@ public record TabGroupConfig(List<TabGroup> groups, boolean disableAnimations,
             }
         }
         root.add("groups", orderedGroups);
+        copyKey(raw, root, "hidden_tabs");
+
+        JsonElement rawCustomTabs = raw.get("custom_tabs");
+        if (rawCustomTabs != null && rawCustomTabs.isJsonArray()) {
+            JsonArray orderedCustom = new JsonArray();
+            for (JsonElement elem : rawCustomTabs.getAsJsonArray()) {
+                if (elem.isJsonObject()) {
+                    JsonObject cRaw = elem.getAsJsonObject();
+                    JsonObject cOrdered = new JsonObject();
+                    copyKey(cRaw, cOrdered, "id");
+                    copyKey(cRaw, cOrdered, "name");
+                    copyKey(cRaw, cOrdered, "icon");
+                    copyKey(cRaw, cOrdered, "items");
+                    orderedCustom.add(cOrdered);
+                } else {
+                    orderedCustom.add(elem);
+                }
+            }
+            root.add("custom_tabs", orderedCustom);
+        }
         return root;
     }
 

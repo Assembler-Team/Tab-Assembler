@@ -27,15 +27,23 @@ public final class RegistryCompat {
     }
 
     public static @Nullable ResourceLocation getTabId(CreativeModeTab tab) {
-        return BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
+        ResourceLocation builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
+        if (builtIn != null) {
+            return builtIn;
+        }
+        return TabGroupManager.get().findCustomTabId(tab);
     }
 
     public static @Nullable CreativeModeTab getTab(ResourceLocation id) {
         //? if >=1.21.2 {
-        /*return BuiltInRegistries.CREATIVE_MODE_TAB.getValue(id);
+        /*CreativeModeTab builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(id);
         *///?} else {
-        return BuiltInRegistries.CREATIVE_MODE_TAB.get(id);
+        CreativeModeTab builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.get(id);
         //?}
+        if (builtIn != null) {
+            return builtIn;
+        }
+        return TabGroupManager.get().findCustomTab(id);
     }
 
     public static ResourceLocation getItemId(Item item) {

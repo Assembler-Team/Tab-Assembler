@@ -4,6 +4,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
 //? if >=26.1 {
 /*import net.minecraft.client.renderer.RenderPipelines;
@@ -117,18 +118,38 @@ public final class GuiCompat {
     }
 
     public static void blitVanillaTab(GuiGraphics graphics, boolean isTop, boolean isSelected, int column, int x, int y) {
+        blitVanillaTabTintedAlpha(graphics, isTop, isSelected, column, x, y, 0xFFFFFF, 1.0F);
+    }
+
+    public static void blitVanillaTabAlpha(GuiGraphics graphics, boolean isTop, boolean isSelected,
+                                           int column, int x, int y, float alpha) {
+        blitVanillaTabTintedAlpha(graphics, isTop, isSelected, column, x, y, 0xFFFFFF, alpha);
+    }
+
+    public static void blitVanillaTabTintedAlpha(GuiGraphics graphics, boolean isTop, boolean isSelected,
+                                                 int column, int x, int y, int rgb, float alpha) {
+        float clamped = Math.max(0.0F, Math.min(1.0F, alpha));
+        if (clamped <= 0.005F) {
+            return;
+        }
         int col = Math.max(0, Math.min(6, column));
         //? if >=26.1 {
         /*ResourceLocation sprite = isTop
                 ? (isSelected ? SELECTED_TOP[col] : UNSELECTED_TOP[col])
                 : (isSelected ? SELECTED_BOTTOM[col] : UNSELECTED_BOTTOM[col]);
-        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, 26, 32);
+        int argb = (Math.round(clamped * 255.0F) << 24) | (rgb & 0xFFFFFF);
+        graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, 26, 32, argb);
         *///?} elif >=1.20.2 {
         ResourceLocation sprite = isTop
                 ? (isSelected ? SELECTED_TOP[col] : UNSELECTED_TOP[col])
                 : (isSelected ? SELECTED_BOTTOM[col] : UNSELECTED_BOTTOM[col]);
+        float r = ((rgb >> 16) & 0xFF) / 255.0F;
+        float g = ((rgb >> 8) & 0xFF) / 255.0F;
+        float b = (rgb & 0xFF) / 255.0F;
         RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(r, g, b, clamped);
         graphics.blitSprite(sprite, x, y, 26, 32);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         //?} else {
         /*int u = col * 26;
         int v = 0;
@@ -138,9 +159,13 @@ public final class GuiCompat {
         if (!isTop) {
             v += 64;
         }
+        float r = ((rgb >> 16) & 0xFF) / 255.0F;
+        float g = ((rgb >> 8) & 0xFF) / 255.0F;
+        float b = (rgb & 0xFF) / 255.0F;
         RenderSystem.enableBlend();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.setShaderColor(r, g, b, clamped);
         graphics.blit(VANILLA_TABS_TEXTURE, x, y, u, v, 26, 32);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
         *///?}
     }
 
@@ -197,6 +222,81 @@ public final class GuiCompat {
         /*graphics.centeredText(font, text, centerX, y, color);
         *///?} else {
         graphics.drawCenteredString(font, text, centerX, y, color);
+        //?}
+    }
+
+    public static void drawString(GuiGraphics graphics, Font font, Component text, int x, int y, int color) {
+        //? if >=26.1 {
+        /*graphics.text(font, text, x, y, color, false);
+        *///?} else {
+        graphics.drawString(font, text, x, y, color, false);
+        //?}
+    }
+
+    public static void drawCategoryChevron(GuiGraphics graphics, int x, int y, boolean collapsed, int color) {
+        if (collapsed) {
+            graphics.fill(x + 1, y - 1, x + 2, y, color);
+            graphics.fill(x + 2, y, x + 3, y + 1, color);
+            graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
+            graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
+            graphics.fill(x + 1, y + 3, x + 2, y + 4, color);
+        } else {
+            graphics.fill(x, y, x + 1, y + 1, color);
+            graphics.fill(x + 4, y, x + 5, y + 1, color);
+            graphics.fill(x + 1, y + 1, x + 2, y + 2, color);
+            graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
+            graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
+        }
+    }
+
+    public static ResourceLocation creativeTabBackground(CreativeModeTab tab) {
+        //? if >=1.20.5 {
+        return tab.getBackgroundTexture();
+        //?} else {
+        /*return ResourceLocation.fromNamespaceAndPath("minecraft",
+                "textures/gui/container/creative_inventory/tab_" + tab.getBackgroundSuffix());
+        *///?}
+    }
+
+    public static void renderItemDecorations(GuiGraphics graphics, Font font, ItemStack stack, int x, int y) {
+        if (stack.isEmpty()) {
+            return;
+        }
+        //? if >=26.1 {
+        /*graphics.itemDecorations(font, stack, x, y);
+        *///?} else {
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 100.0F);
+        graphics.renderItemDecorations(font, stack, x, y);
+        graphics.pose().popPose();
+        //?}
+    }
+
+    public static void enableContainerGridScissor(GuiGraphics graphics, int leftPos, int topPos) {
+        // Strictly inside the fixed outer slot borders (top dark line y=17, bottom white line y=106, left x=8, right x=169)
+        //? if >=26.1 {
+        /*// 26.1+ GuiGraphicsExtractor.enableScissor transforms by pose(), which is already translated by (leftPos, topPos)
+        graphics.enableScissor(9, 18, 169, 106);
+        *///?} else {
+        graphics.enableScissor(leftPos + 9, topPos + 18, leftPos + 169, topPos + 106);
+        //?}
+    }
+
+    public static void pushTranslate(GuiGraphics graphics, float x, float y) {
+        //? if >=26.1 {
+        /*graphics.pose().pushMatrix();
+        graphics.pose().translate(x, y);
+        *///?} else {
+        graphics.pose().pushPose();
+        graphics.pose().translate(x, y, 0.0F);
+        //?}
+    }
+
+    public static void popPose(GuiGraphics graphics) {
+        //? if >=26.1 {
+        /*graphics.pose().popMatrix();
+        *///?} else {
+        graphics.pose().popPose();
         //?}
     }
 }

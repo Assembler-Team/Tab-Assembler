@@ -4,6 +4,10 @@ import com.macuguita.assembler_core.client.api.ImGuiScaling;
 import com.macuguita.assembler_core.client.api.render.ImGuiItems;
 import com.macuguita.assembler_core.client.api.render.ImGuiSprite;
 import com.macuguita.assembler_core.client.api.render.ImGuiText;
+//? if <1.20.2 {
+/*import com.macuguita.assembler_core.client.api.render.ImGuiTexture;
+import com.macuguita.assembler_core.client.api.render.ImGuiTextures;
+*///?}
 import com.macuguita.assembler_core.client.api.theme.ImGuiFont;
 import com.macuguita.assembler_core.client.api.theme.ImGuiTheme;
 import com.macuguita.assembler_core.client.api.widget.ImGuiButton;
@@ -22,10 +26,19 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 import net.to0pa.tab_assembler.TabAssembler;
 import net.to0pa.tab_assembler.client.data.TabGroup;
+import net.to0pa.tab_assembler.client.data.TabGroupManager;
 import org.jspecify.annotations.Nullable;
 
 public final class TabImGui {
+    public static final int ACCENT_RED = 0xE1062B;
+    public static final int ACCENT_RED_LIGHT = 0xFF4252;
+
     public static final ImGuiTheme THEME = ImGuiTheme.builder(ImGuiTheme.assembler())
+            .color(ImGuiCol.TextSelectedBg, ACCENT_RED, 0.55F)
+            .color(ImGuiCol.NavHighlight, ACCENT_RED_LIGHT)
+            .color(ImGuiCol.Header, ACCENT_RED, 0.6F)
+            .color(ImGuiCol.HeaderHovered, ACCENT_RED, 0.8F)
+            .color(ImGuiCol.HeaderActive, ACCENT_RED)
             .button(
                     ImGuiButtonStyle.PRIMARY,
                     TabAssembler.id("button_primary"),
@@ -36,14 +49,28 @@ public final class TabImGui {
                     TabAssembler.id("toggle_on"),
                     TabAssembler.id("toggle_off")
             )
+            .textField(
+                    TabAssembler.id("text_field"),
+                    TabAssembler.id("text_field_focused")
+            )
             .build()
             .withFont(ImGuiFont.minecraft());
 
     public static final ResourceLocation SPRITE_GROUP_PREVIEW = TabAssembler.id("group_preview");
+    //? if >=1.20.2 {
+    private static final ResourceLocation SPRITE_SOBER_TAB_PREVIEW =
+            ResourceLocation.fromNamespaceAndPath("minecraft", "container/creative_inventory/tab_top_selected_2");
+    //?} else {
+    /*private static final ResourceLocation TEX_SOBER_TABS =
+            ResourceLocation.fromNamespaceAndPath("minecraft", "textures/gui/container/creative_inventory/tabs.png");
+    *///?}
     public static final ResourceLocation SPRITE_GROUP_CARD = TabAssembler.id("group_card");
     public static final ResourceLocation SPRITE_TAB_FRAME = TabAssembler.id("tab_frame");
     public static final ResourceLocation SPRITE_TAB_TILE = TabAssembler.id("tab_tile");
     public static final ResourceLocation SPRITE_TAB_TILE_HOVERED = TabAssembler.id("tab_tile_hovered");
+    public static final ResourceLocation SPRITE_CUSTOM_TAB_TILE = TabAssembler.id("custom_tab_tile");
+    public static final ResourceLocation SPRITE_CUSTOM_TAB_TILE_HOVERED = TabAssembler.id("custom_tab_tile_hovered");
+    public static final ResourceLocation SPRITE_CUSTOM_TAB_TILE_SELECTED = TabAssembler.id("custom_tab_tile_selected");
     public static final ResourceLocation SPRITE_MASCOT = TabAssembler.id("mascot");
     public static final ResourceLocation SPRITE_PICKER_GROUP_FOLDER = TabAssembler.id("picker_group_folder");
     public static final ResourceLocation SPRITE_GROUP_BACK_ARROW = TabAssembler.id("group_back_arrow");
@@ -93,16 +120,43 @@ public final class TabImGui {
             return;
         }
         int safeColor = TabGroup.clampedTabColor(colorRgb);
-        ImGuiSprite.of(SPRITE_GROUP_PREVIEW)
-                .withColor(safeColor)
-                .withAlpha(alpha)
-                .draw(drawList, x, y, size, size);
+        boolean sober = TabGroupManager.get().soberTabsEnabled();
+        if (sober) {
+            drawSoberTabPreview(drawList, x, y, size, safeColor, alpha);
+        } else {
+            ImGuiSprite.of(SPRITE_GROUP_PREVIEW)
+                    .withColor(safeColor)
+                    .withAlpha(alpha)
+                    .draw(drawList, x, y, size, size);
+        }
         if (!icon.isEmpty()) {
             float iconSize = Math.max(8.0F * unit, (float) Math.floor(size * 0.62F / unit) * unit);
             float ix = x + (size - iconSize) * 0.5F;
-            float iy = y + (size - iconSize) * 0.5F + unit;
+            float iy = y + (size - iconSize) * 0.5F + (sober ? 0.0F : unit);
             ImGuiItems.draw(drawList, icon, ix, iy, iconSize);
         }
+    }
+
+    private static void drawSoberTabPreview(ImDrawList drawList, float x, float y, float size, int colorRgb, float alpha) {
+        //? if >=1.20.2 {
+        drawList.pushClipRect(x, y, x + size, y + size, true);
+        ImGuiSprite.of(SPRITE_SOBER_TAB_PREVIEW)
+                .withColor(colorRgb)
+                .withAlpha(alpha)
+                .draw(drawList, x, y, size, size * (32.0F / 26.0F));
+        drawList.popClipRect();
+        //?} else {
+        /*ImGuiTexture tex = ImGuiTextures.of(TEX_SOBER_TABS);
+        float du = tex.u1() - tex.u0();
+        float dv = tex.v1() - tex.v0();
+        drawList.addImage(tex.textureId(),
+                x, y, x + size, y + size,
+                tex.u0() + du * 26.0F / 256.0F,
+                tex.v0() + dv * 32.0F / 256.0F,
+                tex.u0() + du * 52.0F / 256.0F,
+                tex.v0() + dv * 58.0F / 256.0F,
+                colorU32(colorRgb, alpha));
+        *///?}
     }
 
     public static void renderBackdrop(@Nullable Screen parent, int veilDepth, boolean bringVeilToFront) {

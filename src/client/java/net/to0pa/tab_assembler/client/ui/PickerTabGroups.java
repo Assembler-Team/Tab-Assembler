@@ -143,6 +143,9 @@ public final class PickerTabGroups {
 
         List<Integer> ungrouped = new ArrayList<>();
         for (CreativeModeTab creative : CreativeModeTabs.tabs()) {
+            if (manager.isTabHidden(creative)) {
+                continue;
+            }
             Integer idx = tabIndexByCreative.get(creative);
             if (idx != null && assigned.add(creative)) {
                 ungrouped.add(idx);
@@ -208,7 +211,7 @@ public final class PickerTabGroups {
                               Consumer<Runnable> deferAction) {
         if (openFolder != null) {
             if (barIndex == 0) {
-                renderBackButton(drawList, openFolder, slot, unit, deferAction);
+                renderBackButton(drawList, slotSprite, openFolder, slot, unit, deferAction);
                 return;
             }
             int childIdx = barIndex - 1;
@@ -225,7 +228,7 @@ public final class PickerTabGroups {
 
         int cursor = 1;
         if (barIndex < cursor + folders.size()) {
-            renderFolderButton(drawList, folders.get(barIndex - cursor), slot, unit, currentTab, selectNativeTab, deferAction);
+            renderFolderButton(drawList, slotSprite, folders.get(barIndex - cursor), slot, unit, currentTab, selectNativeTab, deferAction);
             return;
         }
         cursor += folders.size();
@@ -249,8 +252,8 @@ public final class PickerTabGroups {
         }
     }
 
-    private void renderFolderButton(ImDrawList drawList, Folder folder, float slot, float unit, int currentTab,
-                                    IntConsumer selectNativeTab, Consumer<Runnable> deferAction) {
+    private void renderFolderButton(ImDrawList drawList, ImGuiSprite slotSprite, Folder folder, float slot, float unit,
+                                    int currentTab, IntConsumer selectNativeTab, Consumer<Runnable> deferAction) {
         TabGroup group = folder.group();
         float x = ImGui.getCursorScreenPosX();
         float y = ImGui.getCursorScreenPosY();
@@ -258,22 +261,27 @@ public final class PickerTabGroups {
         boolean clicked = ImGui.invisibleButton("##folder", slot, slot);
         boolean hovered = ImGui.isItemHovered();
 
-        ImGuiSprite.of(TabImGui.SPRITE_PICKER_GROUP_FOLDER)
-                .withColor(TabGroup.clampedTabColor(group.color()))
-                .draw(drawList, x, y, slot, slot);
-
         ItemStack icon = group.iconStack();
-        if (!icon.isEmpty()) {
-            ImGuiItems.draw(drawList, icon, x + 3.0F * unit, y + 4.0F * unit, 12.0F * unit);
+        int safeColor = TabGroup.clampedTabColor(group.color());
+        if (TabGroupManager.get().soberTabsEnabled()) {
+            slotSprite.withColor(safeColor).draw(drawList, x, y, slot, slot);
+            if (!icon.isEmpty()) {
+                ImGuiItems.draw(drawList, icon, x + unit, y + unit, 16.0F * unit);
+            }
+        } else {
+            ImGuiSprite.of(TabImGui.SPRITE_PICKER_GROUP_FOLDER)
+                    .withColor(safeColor)
+                    .draw(drawList, x, y, slot, slot);
+            if (!icon.isEmpty()) {
+                ImGuiItems.draw(drawList, icon, x + 3.0F * unit, y + 4.0F * unit, 12.0F * unit);
+            }
         }
 
         boolean containsSelected = folder.containsTabIndex(currentTab);
         if (containsSelected) {
-            drawList.addRect(x - unit, y - unit, x + slot + unit, y + slot + unit,
-                    TabImGui.colorU32(SELECTED_BORDER), 0.0F, 0, unit);
+            drawSlotBorder(drawList, x, y, slot, unit, TabImGui.colorU32(SELECTED_BORDER));
         } else if (hovered) {
-            drawList.addRect(x - unit, y - unit, x + slot + unit, y + slot + unit,
-                    TabImGui.colorU32(HOVER_BORDER), 0.0F, 0, unit);
+            drawSlotBorder(drawList, x, y, slot, unit, TabImGui.colorU32(HOVER_BORDER));
         }
 
         if (hovered) {
@@ -297,7 +305,7 @@ public final class PickerTabGroups {
         ImGui.popID();
     }
 
-    private void renderBackButton(ImDrawList drawList, Folder folder, float slot, float unit,
+    private void renderBackButton(ImDrawList drawList, ImGuiSprite slotSprite, Folder folder, float slot, float unit,
                                   Consumer<Runnable> deferAction) {
         TabGroup group = folder.group();
         float x = ImGui.getCursorScreenPosX();
@@ -306,15 +314,21 @@ public final class PickerTabGroups {
         boolean clicked = ImGui.invisibleButton("##back", slot, slot);
         boolean hovered = ImGui.isItemHovered();
 
-        ImGuiSprite.of(TabImGui.SPRITE_PICKER_GROUP_FOLDER)
-                .withColor(TabGroup.clampedTabColor(group.color()))
-                .draw(drawList, x, y, slot, slot);
-        ImGuiSprite.of(TabImGui.SPRITE_GROUP_BACK_ARROW)
-                .draw(drawList, x + unit, y + 2.0F * unit, 16.0F * unit, 16.0F * unit);
+        int safeColor = TabGroup.clampedTabColor(group.color());
+        if (TabGroupManager.get().soberTabsEnabled()) {
+            slotSprite.withColor(safeColor).draw(drawList, x, y, slot, slot);
+            ImGuiSprite.of(TabImGui.SPRITE_GROUP_BACK_ARROW)
+                    .draw(drawList, x + unit, y + unit, 16.0F * unit, 16.0F * unit);
+        } else {
+            ImGuiSprite.of(TabImGui.SPRITE_PICKER_GROUP_FOLDER)
+                    .withColor(safeColor)
+                    .draw(drawList, x, y, slot, slot);
+            ImGuiSprite.of(TabImGui.SPRITE_GROUP_BACK_ARROW)
+                    .draw(drawList, x + unit, y + 2.0F * unit, 16.0F * unit, 16.0F * unit);
+        }
 
         if (hovered) {
-            drawList.addRect(x - unit, y - unit, x + slot + unit, y + slot + unit,
-                    TabImGui.colorU32(HOVER_BORDER), 0.0F, 0, unit);
+            drawSlotBorder(drawList, x, y, slot, unit, TabImGui.colorU32(HOVER_BORDER));
             ImGuiWidgets.tooltip(
                     Component.translatable("tab_assembler.creative.back"),
                     group.displayName().copy().withStyle(ChatFormatting.GRAY)
@@ -329,6 +343,13 @@ public final class PickerTabGroups {
         }
 
         ImGui.popID();
+    }
+
+    private static void drawSlotBorder(ImDrawList drawList, float x, float y, float slot, float unit, int color) {
+        drawList.addRectFilled(x - unit, y - unit, x + slot + unit, y, color);
+        drawList.addRectFilled(x - unit, y + slot, x + slot + unit, y + slot + unit, color);
+        drawList.addRectFilled(x - unit, y, x, y + slot, color);
+        drawList.addRectFilled(x + slot, y, x + slot + unit, y + slot, color);
     }
 
     private @Nullable String lastOpenGroupId() {

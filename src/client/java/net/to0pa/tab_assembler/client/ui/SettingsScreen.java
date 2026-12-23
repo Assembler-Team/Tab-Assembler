@@ -27,14 +27,16 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
     private static final String MOD_VERSION = ModFileLocator.modVersion(TabAssembler.MOD_ID);
 
     private final Screen parent;
-    private final ImBoolean disableAnimations;
+    private final ImBoolean animations;
+    private final ImBoolean soberTabs;
     private boolean focusRequested = true;
     private @Nullable Runnable pendingAction;
 
     public SettingsScreen(Screen parent) {
         super(Component.translatable("tab_assembler.settings.title"));
         this.parent = parent;
-        this.disableAnimations = new ImBoolean(TabGroupManager.get().isDisableAnimations());
+        this.animations = new ImBoolean(TabGroupManager.get().animationsEnabled());
+        this.soberTabs = new ImBoolean(TabGroupManager.get().soberTabsEnabled());
     }
 
     @Override
@@ -98,9 +100,14 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
             ImGuiWidgets.title(title);
             ImGuiWidgets.separator();
 
-            if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.disable_animations"),
-                    disableAnimations) && !backdropOnly) {
-                TabGroupManager.get().setDisableAnimations(disableAnimations.get());
+            if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.animations"),
+                    animations) && !backdropOnly) {
+                TabGroupManager.get().setAnimationsEnabled(animations.get());
+            }
+
+            if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.sober_tabs"),
+                    soberTabs) && !backdropOnly) {
+                TabGroupManager.get().setSoberTabsEnabled(soberTabs.get());
             }
 
             // Recognition Algorithm label + dropdown on the same line

@@ -5,12 +5,25 @@ import net.minecraft.client.resources.language.I18n;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.to0pa.tab_assembler.TabAssembler;
+import net.to0pa.tab_assembler.client.mixin.CreativeModeTabAccessor;
 import org.jspecify.annotations.Nullable;
 
+//? if fabric && >=26.1 {
+/*import net.fabricmc.fabric.impl.creativetab.FabricCreativeModeTabImpl;
+*///?} elif fabric && >=1.21 {
+import net.fabricmc.fabric.impl.itemgroup.FabricItemGroupImpl;
+//?} elif fabric {
+/*import net.fabricmc.fabric.impl.itemgroup.FabricItemGroup;
+*///?}
+
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,10 +36,18 @@ public final class TabGroupManager {
     private static final TabGroupManager INSTANCE = new TabGroupManager();
 
     private final List<TabGroup> groups = new ArrayList<>();
+    private final List<ResourceLocation> hiddenTabs = new ArrayList<>();
+    private final List<CustomTab> customTabs = new ArrayList<>();
+    private final Map<ResourceLocation, CreativeModeTab> runtimeCustomTabs = new LinkedHashMap<>();
+    private final Map<CreativeModeTab, ResourceLocation> runtimeCustomTabIds = new IdentityHashMap<>();
+    private final Map<CreativeModeTab, CustomTab> runtimeCustomTabDefs = new IdentityHashMap<>();
+    private final Map<CreativeModeTab, Map<Integer, CustomTab.CategoryHeader>> runtimeCustomTabCategories = new IdentityHashMap<>();
+    private final Map<ResourceLocation, Set<Integer>> collapsedCustomCategories = new HashMap<>();
     private boolean initialized;
     private boolean userEdited;
     private boolean initialModrinthLookupStarted;
-    private boolean disableAnimations;
+    private boolean animations = true;
+    private boolean soberTabs;
     private RecognitionAlgorithm recognitionAlgorithm = RecognitionAlgorithm.NAIVE_BAYES;
 
     private @Nullable String openGroupId;
@@ -53,10 +74,18 @@ public final class TabGroupManager {
             initialized = true;
             TabGroupConfig loaded = TabGroupConfig.load();
             groups.clear();
+            hiddenTabs.clear();
+            customTabs.clear();
             if (loaded != null) {
-                this.disableAnimations = loaded.disableAnimations();
+                this.animations = loaded.animations();
+                this.soberTabs = loaded.soberTabs();
                 this.recognitionAlgorithm = loaded.recognitionAlgorithm();
+                this.hiddenTabs.addAll(loaded.hiddenTabs());
+                for (CustomTab ct : loaded.customTabs()) {
+                    this.customTabs.add(ct.copy());
+                }
             }
+            rebuildRuntimeCustomTabs();
             if (loaded != null && !loaded.groups().isEmpty()) {
                 for (TabGroup g : loaded.groups()) {
                     groups.add(g.copy());
@@ -248,9 +277,30 @@ public final class TabGroupManager {
         Set<ResourceLocation> assigned = new HashSet<>();
         boolean changed = false;
 
+        List<ResourceLocation> uniqueHidden = new ArrayList<>();
+        for (ResourceLocation tabId : hiddenTabs) {
+            if (isStaleCustomTabId(tabId)) {
+                changed = true;
+                continue;
+            }
+            if (assigned.add(tabId)) {
+                uniqueHidden.add(tabId);
+            } else {
+                changed = true;
+            }
+        }
+        if (uniqueHidden.size() != hiddenTabs.size()) {
+            hiddenTabs.clear();
+            hiddenTabs.addAll(uniqueHidden);
+        }
+
         for (TabGroup group : groups) {
             List<ResourceLocation> unique = new ArrayList<>();
             for (ResourceLocation tabId : group.tabs()) {
+                if (isStaleCustomTabId(tabId)) {
+                    changed = true;
+                    continue;
+                }
                 if (assigned.add(tabId)) {
                     unique.add(tabId);
                 } else {
@@ -285,8 +335,115 @@ public final class TabGroupManager {
             changed = true;
         }
 
+        // Any custom tab not assigned to a group or hidden goes to the fallback group
+        for (CustomTab custom : customTabs) {
+            if (assigned.add(custom.id())) {
+                fallbackGroup.tabs().add(custom.id());
+                changed = true;
+            }
+        }
+
         if (changed) {
             save();
+        }
+    }
+
+    private boolean isStaleCustomTabId(ResourceLocation tabId) {
+        return TabAssembler.MOD_ID.equals(tabId.getNamespace())
+                && tabId.getPath().startsWith("custom_")
+                && !runtimeCustomTabs.containsKey(tabId);
+    }
+
+    public void rebuildRuntimeCustomTabs() {
+        runtimeCustomTabs.clear();
+        runtimeCustomTabIds.clear();
+        runtimeCustomTabDefs.clear();
+        runtimeCustomTabCategories.clear();
+        for (CustomTab custom : customTabs) {
+            Set<Integer> collapsed = collapsedCustomCategories.get(custom.id());
+            if (collapsed != null) {
+                collapsed.removeIf(idx -> idx < 0 || idx >= custom.entries().size()
+                        || !custom.entries().get(idx).isCategory());
+            }
+            CustomTab.ResolvedGrid grid = custom.resolveGrid(collapsed != null ? collapsed : Set.of());
+            CreativeModeTab built = CreativeModeTab.builder(CreativeModeTab.Row.TOP, 0)
+                    .title(custom.displayName())
+                    .icon(custom::iconStack)
+                    .build();
+            CreativeModeTabAccessor accessor = (CreativeModeTabAccessor) built;
+            accessor.tab_assembler$setDisplayItems(grid.displayItems());
+            accessor.tab_assembler$setDisplayItemsSearchTab(Set.of());
+            //? if fabric && >=26.1 {
+            /*((FabricCreativeModeTabImpl) built).fabric_setPage(0);
+            *///?} elif fabric && >=1.21 {
+            ((FabricItemGroupImpl) built).fabric_setPage(0);
+            //?} elif fabric {
+            /*((FabricItemGroup) built).setPage(0);
+            *///?}
+            runtimeCustomTabs.put(custom.id(), built);
+            runtimeCustomTabIds.put(built, custom.id());
+            runtimeCustomTabDefs.put(built, custom);
+            runtimeCustomTabCategories.put(built, grid.categoryRows());
+        }
+    }
+
+    public Map<Integer, CustomTab.CategoryHeader> customTabCategoryRows(@Nullable CreativeModeTab tab) {
+        if (tab == null) {
+            return Map.of();
+        }
+        return runtimeCustomTabCategories.getOrDefault(tab, Map.of());
+    }
+
+    public boolean toggleCustomTabCategoryCollapsed(CreativeModeTab tab, int entryIndex) {
+        CustomTab def = runtimeCustomTabDefs.get(tab);
+        if (def == null || entryIndex < 0 || entryIndex >= def.entries().size()
+                || !def.entries().get(entryIndex).isCategory()) {
+            return false;
+        }
+        Set<Integer> collapsed = collapsedCustomCategories.computeIfAbsent(def.id(), k -> new HashSet<>());
+        if (!collapsed.add(entryIndex)) {
+            collapsed.remove(entryIndex);
+        }
+        CustomTab.ResolvedGrid grid = def.resolveGrid(collapsed);
+        ((CreativeModeTabAccessor) tab).tab_assembler$setDisplayItems(grid.displayItems());
+        runtimeCustomTabCategories.put(tab, grid.categoryRows());
+        return true;
+    }
+
+    public @Nullable CreativeModeTab findCustomTab(ResourceLocation id) {
+        return runtimeCustomTabs.get(id);
+    }
+
+    public @Nullable ResourceLocation findCustomTabId(CreativeModeTab tab) {
+        return runtimeCustomTabIds.get(tab);
+    }
+
+    public Collection<CreativeModeTab> allRuntimeCustomTabs() {
+        ensureLoaded();
+        return runtimeCustomTabs.values();
+    }
+
+    public List<CustomTab> copyCustomTabsForEditing() {
+        ensureLoaded();
+        List<CustomTab> copy = new ArrayList<>(customTabs.size());
+        for (CustomTab ct : customTabs) {
+            copy.add(ct.copy());
+        }
+        return copy;
+    }
+
+    public ResourceLocation nextUniqueCustomTabId(List<CustomTab> currentCustomTabs) {
+        Set<ResourceLocation> used = new HashSet<>();
+        for (CustomTab ct : currentCustomTabs) {
+            used.add(ct.id());
+        }
+        int n = 1;
+        while (true) {
+            ResourceLocation candidate = TabAssembler.id("custom_" + n);
+            if (!used.contains(candidate)) {
+                return candidate;
+            }
+            n++;
         }
     }
 
@@ -304,8 +461,48 @@ public final class TabGroupManager {
         return copy;
     }
 
-    public void applyEditedGroups(List<TabGroup> edited) {
+    public List<ResourceLocation> hiddenTabs() {
+        ensureLoaded();
+        return hiddenTabs;
+    }
+
+    public List<ResourceLocation> copyHiddenTabsForEditing() {
+        ensureLoaded();
+        return new ArrayList<>(hiddenTabs);
+    }
+
+    public boolean isTabHidden(CreativeModeTab tab) {
+        if (isSpecialTab(tab)) {
+            return false;
+        }
+        ResourceLocation id = RegistryCompat.getTabId(tab);
+        return id != null && isTabHidden(id);
+    }
+
+    public boolean isTabHidden(ResourceLocation tabId) {
+        ensureLoaded();
+        return hiddenTabs.contains(tabId);
+    }
+
+    public @Nullable CreativeModeTab firstVisibleTab() {
+        for (TabGroup group : groups()) {
+            CreativeModeTab preferred = preferredTabForGroup(group);
+            if (preferred != null) {
+                return preferred;
+            }
+        }
+        return null;
+    }
+
+    public void applyEditedGroups(List<TabGroup> edited, List<ResourceLocation> editedHidden,
+                                  List<CustomTab> editedCustomTabs) {
         userEdited = true;
+        customTabs.clear();
+        for (CustomTab ct : editedCustomTabs) {
+            customTabs.add(ct.copy());
+        }
+        rebuildRuntimeCustomTabs();
+
         groups.clear();
         for (TabGroup group : edited) {
             groups.add(group.copy());
@@ -313,6 +510,8 @@ public final class TabGroupManager {
         if (groups.isEmpty()) {
             groups.addAll(createDefaultGroups());
         }
+        hiddenTabs.clear();
+        hiddenTabs.addAll(editedHidden);
         initialized = true;
         reconcileWithActiveTabs();
         if (openGroupId != null && findGroup(openGroupId) == null) {
@@ -324,7 +523,14 @@ public final class TabGroupManager {
     }
 
     public void save() {
-        TabGroupConfig.save(new TabGroupConfig(List.copyOf(groups), disableAnimations, recognitionAlgorithm));
+        TabGroupConfig.save(new TabGroupConfig(
+                List.copyOf(groups),
+                List.copyOf(hiddenTabs),
+                List.copyOf(customTabs),
+                animations,
+                soberTabs,
+                recognitionAlgorithm
+        ));
     }
 
     public RecognitionAlgorithm recognitionAlgorithm() {
@@ -340,19 +546,28 @@ public final class TabGroupManager {
         }
     }
 
-    public boolean isDisableAnimations() {
-        ensureLoaded();
-        return disableAnimations;
-    }
-
     public boolean animationsEnabled() {
-        return !isDisableAnimations();
+        ensureLoaded();
+        return animations;
     }
 
-    public void setDisableAnimations(boolean disableAnimations) {
+    public void setAnimationsEnabled(boolean animations) {
         ensureLoaded();
-        if (this.disableAnimations != disableAnimations) {
-            this.disableAnimations = disableAnimations;
+        if (this.animations != animations) {
+            this.animations = animations;
+            save();
+        }
+    }
+
+    public boolean soberTabsEnabled() {
+        ensureLoaded();
+        return soberTabs;
+    }
+
+    public void setSoberTabsEnabled(boolean soberTabs) {
+        ensureLoaded();
+        if (this.soberTabs != soberTabs) {
+            this.soberTabs = soberTabs;
             save();
         }
     }
@@ -382,6 +597,7 @@ public final class TabGroupManager {
     public List<CreativeModeTab> visibleTabsInGroup(TabGroup group) {
         List<CreativeModeTab> activeTabs = CreativeModeTabs.tabs();
         Set<CreativeModeTab> activeSet = new HashSet<>(activeTabs);
+        activeSet.addAll(runtimeCustomTabs.values());
         List<CreativeModeTab> result = new ArrayList<>();
         for (ResourceLocation tabId : group.tabs()) {
             CreativeModeTab tab = RegistryCompat.getTab(tabId);
