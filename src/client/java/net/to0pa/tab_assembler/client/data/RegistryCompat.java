@@ -11,7 +11,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.SpawnEggItem;
-import org.jspecify.annotations.Nullable;
 
 //? if >=1.20.5 {
 import net.minecraft.core.component.DataComponents;
@@ -26,24 +25,17 @@ public final class RegistryCompat {
     private RegistryCompat() {
     }
 
-    public static @Nullable ResourceLocation getTabId(CreativeModeTab tab) {
+    public static Optional<ResourceLocation> getTabId(CreativeModeTab tab) {
         ResourceLocation builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
         if (builtIn != null) {
-            return builtIn;
+            return Optional.of(builtIn);
         }
         return TabGroupManager.get().findCustomTabId(tab);
     }
 
-    public static @Nullable CreativeModeTab getTab(ResourceLocation id) {
-        //? if >=1.21.2 {
-        /*CreativeModeTab builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.getValue(id);
-        *///?} else {
-        CreativeModeTab builtIn = BuiltInRegistries.CREATIVE_MODE_TAB.get(id);
-        //?}
-        if (builtIn != null) {
-            return builtIn;
-        }
-        return TabGroupManager.get().findCustomTab(id);
+    public static Optional<CreativeModeTab> getTab(ResourceLocation id) {
+        return BuiltInRegistries.CREATIVE_MODE_TAB.getOptional(id)
+                .or(() -> TabGroupManager.get().findCustomTab(id));
     }
 
     public static ResourceLocation getItemId(Item item) {
@@ -103,7 +95,7 @@ public final class RegistryCompat {
         *///?}
     }
 
-    public static @Nullable ResourceLocation parseId(String raw) {
-        return ResourceLocation.tryParse(raw);
+    public static Optional<ResourceLocation> parseId(String raw) {
+        return Optional.ofNullable(ResourceLocation.tryParse(raw));
     }
 }

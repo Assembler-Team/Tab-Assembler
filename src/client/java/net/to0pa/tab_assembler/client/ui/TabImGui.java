@@ -159,7 +159,15 @@ public final class TabImGui {
         *///?}
     }
 
-    public static void renderBackdrop(@Nullable Screen parent, int veilDepth, boolean bringVeilToFront) {
+    /**
+     * Where the shade behind a popup window goes in the window order.
+     */
+    public enum VeilOrder {
+        KEEP,
+        BRING_TO_FRONT
+    }
+
+    public static void renderBackdrop(@Nullable Screen parent, int veilDepth, VeilOrder veilOrder) {
         if (parent instanceof Backdrop backdrop) {
             backdrop.renderImGuiBackdrop();
         }
@@ -167,14 +175,14 @@ public final class TabImGui {
         float height = ImGui.getIO().getDisplaySizeY();
         ImGui.setNextWindowPos(0.0F, 0.0F);
         ImGui.setNextWindowSize(width, height);
-        if (bringVeilToFront) {
+        if (veilOrder == VeilOrder.BRING_TO_FRONT) {
             ImGui.setNextWindowFocus();
         }
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, 0.0F, 0.0F);
         ImGui.pushStyleVar(ImGuiStyleVar.WindowBorderSize, 0.0F);
         int flags = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoNav
                 | ImGuiWindowFlags.NoBackground | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove;
-        if (!bringVeilToFront) {
+        if (veilOrder == VeilOrder.KEEP) {
             flags |= ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoBringToFrontOnFocus;
         }
         if (ImGui.begin("##tab_assembler_veil_" + veilDepth, flags)) {
@@ -185,7 +193,7 @@ public final class TabImGui {
     }
 
     // Returns: 0 = confirm pressed, 1 = cancel pressed, -1 = open no click, -2 = not open
-    public static int confirmPopup(String id, Component message, Component confirmLabel, Component cancelLabel, boolean danger) {
+    public static int confirmPopup(String id, Component message, Component confirmLabel, Component cancelLabel) {
         float unit = ImGuiScaling.guiPixel();
         float popupW = 220.0F * unit;
         float pad = 8.0F * unit;
@@ -233,7 +241,7 @@ public final class TabImGui {
         }
         ImGui.sameLine(0.0F, gap);
         if (ImGuiButton.of(confirmLabel)
-                .withStyle(danger ? ImGuiButtonStyle.DANGER : ImGuiButtonStyle.PRIMARY)
+                .withStyle(ImGuiButtonStyle.DANGER)
                 .withSize(buttonW, buttonH)
                 .withId("popup_confirm")
                 .submit()) {

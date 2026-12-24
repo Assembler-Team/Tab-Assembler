@@ -1,5 +1,6 @@
 package net.to0pa.tab_assembler.client.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dev.kikugie.fletching_table.mixin.MixinEnvironment;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -14,12 +15,11 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @ApiStatus.Internal
 @MixinEnvironment(type = MixinEnvironment.Env.CLIENT)
 @Mixin(AbstractContainerScreen.class)
-public abstract class AbstractContainerScreenMixin {
+abstract class AbstractContainerScreenMixin {
     @Shadow
     protected int leftPos;
 
@@ -35,12 +35,9 @@ public abstract class AbstractContainerScreenMixin {
     @Unique
     private boolean tab_assembler$highlightScrollActive;
 
-    @Inject(method = "isHovering(Lnet/minecraft/world/inventory/Slot;DD)Z", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$suppressCategoryRowSlotHover(Slot slot, double mouseX, double mouseY,
-                                                            CallbackInfoReturnable<Boolean> cir) {
-        if (this instanceof CreativeScrollView view && view.tab_assembler$isCategoryRowSlot(slot)) {
-            cir.setReturnValue(false);
-        }
+    @ModifyReturnValue(method = "isHovering(Lnet/minecraft/world/inventory/Slot;DD)Z", at = @At("RETURN"))
+    private boolean tab_assembler$suppressCategoryRowSlotHover(boolean original, Slot slot, double mouseX, double mouseY) {
+        return original && !(this instanceof CreativeScrollView view && view.tab_assembler$isCategoryRowSlot(slot));
     }
 
     //? if >=26.1 {

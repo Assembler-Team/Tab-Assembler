@@ -115,14 +115,15 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
 
     @Override
     public void renderImGuiBackdrop() {
-        TabImGui.renderBackdrop(parent, 1, false);
-        renderWindow(true);
+        TabImGui.renderBackdrop(parent, 1, TabImGui.VeilOrder.KEEP);
+        renderWindow(RenderPass.BACKDROP);
     }
 
     @Override
     public void renderImGui() {
-        TabImGui.renderBackdrop(parent, 1, focusRequested);
-        renderWindow(false);
+        TabImGui.renderBackdrop(parent, 1,
+                focusRequested ? TabImGui.VeilOrder.BRING_TO_FRONT : TabImGui.VeilOrder.KEEP);
+        renderWindow(RenderPass.INTERACTIVE);
         if (pendingAction != null) {
             Runnable action = pendingAction;
             pendingAction = null;
@@ -130,7 +131,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         }
     }
 
-    private void renderWindow(boolean backdropOnly) {
+    private void renderWindow(RenderPass pass) {
         float unit = ImGuiScaling.guiPixel();
         float pad = 8.0F * unit;
         float leftW = LEFT_COL_W * unit;
@@ -140,7 +141,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
 
         ImGui.setNextWindowPos(ImGui.getIO().getDisplaySizeX() * 0.5F, ImGui.getIO().getDisplaySizeY() * 0.5F,
                 ImGuiCond.Always, 0.5F, 0.5F);
-        if (!backdropOnly && focusRequested) {
+        if (pass.isInteractive() && focusRequested) {
             ImGui.setNextWindowFocus();
             focusRequested = false;
         }
@@ -150,7 +151,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
 
         int flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings
                 | ImGuiWindowFlags.AlwaysAutoResize;
-        if (backdropOnly) {
+        if (pass.isBackdrop()) {
             flags |= TabImGui.BACKDROP_FLAGS;
         }
 
@@ -162,11 +163,11 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
             float colsStartY = ImGui.getCursorScreenPosY();
 
             // --- Left column: Preview, Name, Icon ---
-            float leftEndY = renderLeftColumn(drawList, colsStartX, colsStartY, leftW, unit, backdropOnly);
+            float leftEndY = renderLeftColumn(drawList, colsStartX, colsStartY, leftW, unit, pass);
 
             // --- Right column: Integrated NPC Assembler Color Picker ---
             float rightX = colsStartX + leftW + colGap;
-            float rightEndY = renderColorColumn(drawList, rightX, colsStartY, rightW, unit, backdropOnly);
+            float rightEndY = renderColorColumn(drawList, rightX, colsStartY, rightW, unit, pass);
 
             // --- Bottom buttons across full width ---
             float bottomY = Math.max(leftEndY, rightEndY) + 6.0F * unit;
@@ -178,7 +179,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
                     .withStyle(ImGuiButtonStyle.NORMAL)
                     .withSize(btnW, btnH)
                     .withId("edit_cancel")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 pendingAction = this::onClose;
             }
             ImGui.sameLine(0.0F, gap);
@@ -186,7 +187,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
                     .withStyle(ImGuiButtonStyle.PRIMARY)
                     .withSize(btnW, btnH)
                     .withId("edit_done")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 pendingAction = () -> {
                     applyChanges();
                     onClose();
@@ -197,7 +198,7 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         ImGui.popStyleVar(2);
     }
 
-    private float renderLeftColumn(ImDrawList drawList, float x, float y, float width, float unit, boolean backdropOnly) {
+    private float renderLeftColumn(ImDrawList drawList, float x, float y, float width, float unit, RenderPass pass) {
         float curY = y;
 
         // Live preview card
@@ -231,17 +232,17 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
                 .draw(drawList, x, curY);
         curY += 12.0F * unit;
         ImGui.setCursorScreenPos(x, curY);
-        if (ImGuiWidgets.itemSlot("##group_icon_slot", iconStack) && !backdropOnly) {
+        if (ImGuiWidgets.itemSlot("##group_icon_slot", iconStack) && pass.isInteractive()) {
             openItemPicker();
         }
-        if (!backdropOnly && ImGui.isItemHovered()) {
+        if (pass.isInteractive() && ImGui.isItemHovered()) {
             ImGuiWidgets.tooltip(Component.translatable("tab_assembler.group_edit.pick_icon"), iconStack.getHoverName());
         }
         ImGui.setCursorScreenPos(x + 22.0F * unit, curY);
         if (ImGuiButton.of(Component.translatable("tab_assembler.group_edit.pick_icon"))
                 .withSize(width - 22.0F * unit, 18.0F * unit)
                 .withId("pick_icon_btn")
-                .submit() && !backdropOnly) {
+                .submit() && pass.isInteractive()) {
             openItemPicker();
         }
         curY += 22.0F * unit;
@@ -249,11 +250,10 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         return curY;
     }
 
-    private float renderColorColumn(ImDrawList drawList, float x, float y, float width, float unit, boolean backdropOnly) {
+    private float renderColorColumn(ImDrawList drawList, float x, float y, float width, float unit, RenderPass pass) {
         // Section label
         ImGuiText.of(Component.translatable("tab_assembler.group_edit.color")).withColor(TabImGui.DARK_TEXT)
                 .draw(drawList, x, y);
-        float wellX = x;
         float wellY = y + 11.0F * unit;
 
         // Draw cropped recessed SV + Hue wells from NPC Assembler's color_picker.png (1:1 GUI pixels)
@@ -261,20 +261,20 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         float pdu = pickerTex.u1() - pickerTex.u0();
         float pdv = pickerTex.v1() - pickerTex.v0();
         drawList.addImage(pickerTex.textureId(),
-                wellX, wellY,
-                wellX + WELL_W * unit, wellY + WELL_H * unit,
+                x, wellY,
+                x + WELL_W * unit, wellY + WELL_H * unit,
                 pickerTex.u0() + pdu * WELL_U0 / PICKER_TEX_W,
                 pickerTex.v0() + pdv * WELL_V0 / PICKER_TEX_H,
                 pickerTex.u0() + pdu * (WELL_U0 + WELL_W) / PICKER_TEX_W,
                 pickerTex.v0() + pdv * (WELL_V0 + WELL_H) / PICKER_TEX_H);
 
         // SV square
-        float sqX = wellX + SQUARE_REL_X * unit;
+        float sqX = x + SQUARE_REL_X * unit;
         float sqY = wellY + SQUARE_REL_Y * unit;
         float sqPx = SQUARE_SIZE * unit;
         ImGui.setCursorScreenPos(sqX, sqY);
         ImGui.invisibleButton("##sv_square", sqPx, sqPx);
-        if (!backdropOnly) {
+        if (pass.isInteractive()) {
             if (ImGui.isItemActive() || (ImGui.isItemHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left))) {
                 draggingSquare = true;
             }
@@ -305,11 +305,11 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         drawList.popClipRect();
 
         // Hue bar + NPC Assembler arrow selector
-        float barX = wellX + BAR_REL_X * unit;
+        float barX = x + BAR_REL_X * unit;
         float barY = wellY + BAR_REL_Y * unit;
         ImGui.setCursorScreenPos(barX, barY - 2.0F * unit);
         ImGui.invisibleButton("##hue_bar", (ARROW_REL_X + ARROW_W - BAR_REL_X + 1) * unit, (BAR_H + 4) * unit);
-        if (!backdropOnly) {
+        if (pass.isInteractive()) {
             if (ImGui.isItemActive() || (ImGui.isItemHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left))) {
                 draggingHue = true;
             }
@@ -328,25 +328,25 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
                     TabImGui.colorU32(0xFF000000 | Mth.hsvToRgb(hueAt(row), 1.0F, 1.0F)));
         }
         float arrowY = barY + (hueRow() - ARROW_H / 2.0F) * unit;
-        drawSelector(drawList, wellX + ARROW_REL_X * unit, arrowY, unit, ARROW_U, ARROW_V, ARROW_W, ARROW_H);
+        drawSelector(drawList, x + ARROW_REL_X * unit, arrowY, unit, ARROW_U, ARROW_V, ARROW_W, ARROW_H);
 
         // 10-slot Color History strip
         float histY = wellY + WELL_H * unit + 3.0F * unit;
         List<Integer> colors = ColorHistory.colors();
         float hSize = HISTORY_SIZE * unit;
         for (int i = 0; i < ColorHistory.SIZE; i++) {
-            float sx = wellX + i * HISTORY_PITCH * unit;
+            float sx = x + i * HISTORY_PITCH * unit;
             boolean hasColor = i < colors.size();
             ImGui.setCursorScreenPos(sx, histY);
             boolean clicked = ImGui.invisibleButton("##hist_" + i, hSize, hSize);
-            boolean hovered = !backdropOnly && ImGui.isItemHovered();
+            boolean hovered = pass.isInteractive() && ImGui.isItemHovered();
             int fill = hasColor ? 0xFF000000 | colors.get(i) : 0xFF464646;
             drawList.addRectFilled(sx, histY, sx + hSize, histY + hSize, TabImGui.colorU32(0xFF000000));
             drawList.addRectFilled(sx + unit, histY + unit, sx + hSize - unit, histY + hSize - unit, TabImGui.colorU32(fill));
             if (hasColor && hovered) {
                 drawList.addRect(sx, histY, sx + hSize, histY + hSize, TabImGui.colorU32(0xFFFFFFFF), 0.0F, 0, unit);
             }
-            if (!backdropOnly && hasColor && clicked) {
+            if (pass.isInteractive() && hasColor && clicked) {
                 setFromRgb(colors.get(i));
                 syncHex();
             }
@@ -356,20 +356,20 @@ public final class GroupEditScreen extends ImGuiScreen implements TabImGui.Backd
         float barBottomY = histY + hSize + 5.0F * unit;
         float h = FIELD_H * unit;
         float compareW = 34.0F * unit;
-        float midX = wellX + compareW * 0.5F;
-        drawList.addRectFilled(wellX, barBottomY, wellX + compareW, barBottomY + h, TabImGui.colorU32(0xFF000000));
-        drawList.addRectFilled(wellX + unit, barBottomY + unit, midX, barBottomY + h - unit,
+        float midX = x + compareW * 0.5F;
+        drawList.addRectFilled(x, barBottomY, x + compareW, barBottomY + h, TabImGui.colorU32(0xFF000000));
+        drawList.addRectFilled(x + unit, barBottomY + unit, midX, barBottomY + h - unit,
                 TabImGui.colorU32(0xFF000000 | oldColor));
-        drawList.addRectFilled(midX, barBottomY + unit, wellX + compareW - unit, barBottomY + h - unit,
+        drawList.addRectFilled(midX, barBottomY + unit, x + compareW - unit, barBottomY + h - unit,
                 TabImGui.colorU32(0xFF000000 | rgb()));
 
         ImGuiText.of(Component.literal("#")).withColor(TabImGui.DARK_TEXT)
-                .draw(drawList, wellX + 38.0F * unit, barBottomY + 4.0F * unit);
+                .draw(drawList, x + 38.0F * unit, barBottomY + 4.0F * unit);
 
-        float hexX = wellX + 45.0F * unit;
+        float hexX = x + 45.0F * unit;
         ImGui.setCursorScreenPos(hexX, barBottomY);
-        ImGui.setNextItemWidth(Math.max(66.0F * unit, wellX + width - hexX));
-        if (ImGuiWidgets.textField("##hex", hexField) && !backdropOnly) {
+        ImGui.setNextItemWidth(Math.max(66.0F * unit, x + width - hexX));
+        if (ImGuiWidgets.textField("##hex", hexField) && pass.isInteractive()) {
             String raw = hexField.get().replaceAll("[^0-9A-Fa-f]", "");
             if (raw.length() > 6) {
                 raw = raw.substring(0, 6);

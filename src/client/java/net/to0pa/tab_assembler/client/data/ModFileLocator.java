@@ -1,16 +1,16 @@
 package net.to0pa.tab_assembler.client.data;
 
-import org.jspecify.annotations.Nullable;
-
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 //? if fabric {
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.api.metadata.ModDependency;
 import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.metadata.ModOrigin;
@@ -32,33 +32,23 @@ public final class ModFileLocator {
     private ModFileLocator() {
     }
 
-    public static @Nullable Path findModJar(String modId) {
+    public static Optional<Path> findModJar(String modId) {
         if (modId == null || modId.isEmpty() || "minecraft".equals(modId)) {
-            return null;
+            return Optional.empty();
         }
         try {
             //? if fabric {
             return FabricLoader.getInstance().getModContainer(modId)
-                    .map(container -> {
-                        ModOrigin origin = container.getOrigin();
-                        if (origin.getKind() == ModOrigin.Kind.PATH) {
-                            for (Path path : origin.getPaths()) {
-                                if (Files.isRegularFile(path)) {
-                                    return path;
-                                }
-                            }
-                        }
-                        return null;
-                    })
-                    .orElse(null);
+                    .map(ModContainer::getOrigin)
+                    .filter(origin -> origin.getKind() == ModOrigin.Kind.PATH)
+                    .flatMap(origin -> origin.getPaths().stream().filter(Files::isRegularFile).findFirst());
             //?} else {
             /*return ModList.get().getModContainerById(modId)
                     .map(container -> container.getModInfo().getOwningFile().getFile().getFilePath())
-                    .filter(Files::isRegularFile)
-                    .orElse(null);
+                    .filter(Files::isRegularFile);
             *///?}
         } catch (Exception ignored) {
-            return null;
+            return Optional.empty();
         }
     }
 

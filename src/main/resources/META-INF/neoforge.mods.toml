@@ -6,7 +6,7 @@ license = "${license}"
 modId = "${id}"
 version = "${version}"
 displayName = "${name}"
-authors = "To0pa"
+authors = "To0pa, macuguita"
 description = "${description}"
 logoFile = "assets/tab_assembler/icon.png"
 

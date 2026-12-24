@@ -1,0 +1,32 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Stonecutter 0.10 needs a Java 25+ runtime to run Gradle itself.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - uses: gradle/actions/setup-gradle@v3
+
+      # Builds every Minecraft version + loader and collects the jars into build/libs/<mod version>/
+      - name: Build all versions
+        run: ./gradlew buildAll --console=plain
+
+      - name: Upload jars
+        uses: actions/upload-artifact@v4
+        with:
+          name: tab-assembler-jars
+          path: build/libs/*/*.jar
+          retention-days: 30

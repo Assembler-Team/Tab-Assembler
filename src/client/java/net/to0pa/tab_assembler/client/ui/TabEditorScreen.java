@@ -43,6 +43,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backdrop, ImGuiPickerScreen.Backdrop {
@@ -71,6 +72,9 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     private static final float CARD_ENTER_BASE_DELAY = 0.03F;
     private static final float CARD_ENTER_STAGGER = 0.032F;
     private static final float CARD_ENTER_DURATION = 0.24F;
+    private static final float CARD_ENTER_OVERSHOOT = 0.85F;
+    // Long enough after opening that every entrance animation has finished
+    private static final float SETTLED_ELAPSED = 10.0F;
 
     private final Screen parent;
     private final List<TabGroup> workingGroups;
@@ -149,30 +153,8 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                            float pressX, float pressY) {
     }
 
-    private static final class CardLayout {
-        final int groupIndex;
-        final @Nullable TabGroup group;
-        final float relX;
-        final float relY;
-        final float headerH;
-        final float contentRelY;
-        final float contentH;
-        final float totalH;
-        final List<ResourceLocation> visibleTabs;
-
-        CardLayout(int groupIndex, @Nullable TabGroup group, float relX, float relY,
-                   float headerH, float contentRelY, float contentH, float totalH,
-                   List<ResourceLocation> visibleTabs) {
-            this.groupIndex = groupIndex;
-            this.group = group;
-            this.relX = relX;
-            this.relY = relY;
-            this.headerH = headerH;
-            this.contentRelY = contentRelY;
-            this.contentH = contentH;
-            this.totalH = totalH;
-            this.visibleTabs = visibleTabs;
-        }
+    private record CardLayout(int groupIndex, float relX, float relY, float headerH, float contentRelY,
+                              float contentH, float totalH, List<ResourceLocation> visibleTabs) {
     }
 
     private record GridLayout(List<CardLayout> cards, float addRelX, float addRelY,
@@ -195,11 +177,6 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     }
 
     @Override
-    public boolean drawsBackground() {
-        return true;
-    }
-
-    @Override
     public boolean isPauseScreen() {
         return false;
     }
@@ -216,7 +193,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
     @Override
     public void renderImGuiBackdrop() {
-        renderMainWindow(true);
+        renderMainWindow(RenderPass.BACKDROP);
     }
 
     @Override
@@ -231,7 +208,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             }
         }
 
-        renderMainWindow(false);
+        renderMainWindow(RenderPass.INTERACTIVE);
 
         if (pendingAction != null) {
             Runnable action = pendingAction;
@@ -240,7 +217,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         }
     }
 
-    private void renderMainWindow(boolean backdropOnly) {
+    private void renderMainWindow(RenderPass pass) {
         float unit = ImGuiScaling.guiPixel();
         float displayW = ImGui.getIO().getDisplaySizeX();
         float displayH = ImGui.getIO().getDisplaySizeY();
@@ -267,10 +244,10 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         float bodyH = Math.max(120.0F * unit, winH - darkHeaderH);
 
         boolean animations = TabGroupManager.get().animationsEnabled();
-        float openElapsed = (backdropOnly || !animations)
-                ? 10.0F
+        float openElapsed = (pass.isBackdrop() || !animations)
+                ? SETTLED_ELAPSED
                 : Math.max(0.0F, (System.nanoTime() - openStartNanos) / 1_000_000_000.0F);
-        float panelAlpha = (backdropOnly || !animations) ? 1.0F : easeOutCubic(openElapsed / PANEL_FADE_DURATION);
+        float panelAlpha = (pass.isBackdrop() || !animations) ? 1.0F : easeOutCubic(openElapsed / PANEL_FADE_DURATION);
 
         ImGui.pushStyleVar(ImGuiStyleVar.Alpha, Math.max(0.02F, panelAlpha));
         ImGui.pushStyleVar(ImGuiStyleVar.WindowPadding, pad, pad);
@@ -278,7 +255,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
         int baseFlags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings
                 | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse;
-        int flags = backdropOnly ? (baseFlags | TabImGui.BACKDROP_FLAGS) : baseFlags;
+        int flags = pass.isBackdrop() ? (baseFlags | TabImGui.BACKDROP_FLAGS) : baseFlags;
 
         // 1. Dark header bar behind the light panel, holding the brand logo, title, and settings icon
         int headerFlags = flags | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoFocusOnAppearing;
@@ -309,7 +286,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
             ImGui.setCursorPos(settingsX, settingsY);
             if (ImGuiWidgets.iconButton(TabImGui.ICON_SETTINGS,
-                    Component.translatable("tab_assembler.editor.settings")) && !backdropOnly) {
+                    Component.translatable("tab_assembler.editor.settings")) && pass.isInteractive()) {
                 clickMovingGroupId = null;
                 pendingAction = () -> {
                     if (minecraft != null) {
@@ -324,8 +301,8 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         float tabsLeft = winX + pad;
         float maxTabsW = Math.max(1.0F, winW - pad * 2.0F - settingsSize - 8.0F * unit);
         float tabsWidth = Math.min(pageTabList.size() * PAGE_TAB_WIDTH * unit, maxTabsW);
-        int tabFlags = backdropOnly ? TabImGui.BACKDROP_FLAGS : ImGuiWindowFlags.None;
-        if (pageTabs.buttons(tabsLeft, panelTop, tabsWidth, pageTabList.size(), tabFlags) && !backdropOnly) {
+        int tabFlags = pass.isBackdrop() ? TabImGui.BACKDROP_FLAGS : ImGuiWindowFlags.None;
+        if (pageTabs.buttons(tabsLeft, panelTop, tabsWidth, pageTabList.size(), tabFlags) && pass.isInteractive()) {
             cancelActiveDrag();
             customTabsPanel.cancelInteraction();
             clickMovingGroupId = null;
@@ -367,7 +344,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 float animAlpha = animations ? 1.0F - (float) Math.exp(-ANIM_SPEED * dt) : 1.0F;
 
                 ImGui.pushStyleColor(ImGuiCol.ChildBg, TabImGui.colorU32(0x00000000));
-                int childFlags = backdropOnly
+                int childFlags = pass.isBackdrop()
                         ? (ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoScrollWithMouse)
                         : ImGuiWindowFlags.None;
                 if (ImGuiWidgets.beginChild("##groups_scroll", innerW, gridH, childFlags)) {
@@ -376,19 +353,19 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
                     GridLayout layout = computeGridLayout(cols, cardW, cardGap, unit);
 
-                    if (!backdropOnly) {
+                    if (pass.isInteractive()) {
                         boolean reflowed = updateLiveReflow(layout, originX, originY, cardW, cardGap, unit);
                         if (reflowed) {
                             layout = computeGridLayout(cols, cardW, cardGap, unit);
                         }
                     }
 
-                    renderAnimatedGrid(layout, originX, originY, cardW, unit, animAlpha, openElapsed, panelAlpha, backdropOnly, animations);
+                    renderAnimatedGrid(layout, originX, originY, cardW, unit, animAlpha, openElapsed, panelAlpha, pass);
 
                     ImGui.setCursorScreenPos(originX, originY + layout.totalHeight());
                     ImGui.dummy(cols * cardW + Math.max(0, cols - 1) * cardGap, 2.0F * unit);
 
-                    if (!backdropOnly) {
+                    if (pass.isInteractive()) {
                         handleDragUpdates(originX, originY, unit);
                     }
                 }
@@ -396,14 +373,14 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 ImGui.popStyleColor();
             } else {
                 float pageBodyH = Math.max(60.0F * unit, ImGui.getContentRegionAvailY() - footerH - 4.0F * unit);
-                customTabsPanel.render(this, pad, innerW, pageBodyH, unit, backdropOnly,
+                customTabsPanel.render(this, innerW, pageBodyH, unit, pass,
                         action -> pendingAction = action,
                         this::requestDeleteCustomTab);
             }
 
-            renderFooter(pad, innerW, unit, backdropOnly);
+            renderFooter(pad, innerW, unit, pass);
 
-            if (!backdropOnly) {
+            if (pass.isInteractive()) {
                 renderPopups(unit);
             }
         }
@@ -443,7 +420,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     float contentH = topPad + cardPad + tileRows * tileSize + (tileRows - 1) * tileGap;
                     float contentRelY = curRelY + headerH + gap;
                     float totalH = headerH + gap + contentH;
-                    cards.add(new CardLayout(idx, group, relX, curRelY, headerH, contentRelY, contentH, totalH, visible));
+                    cards.add(new CardLayout(idx, relX, curRelY, headerH, contentRelY, contentH, totalH, visible));
                     if (totalH > rowHeight) {
                         rowHeight = totalH;
                     }
@@ -453,7 +430,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     float contentH = topPad + cardPad + tileRows * tileSize + (tileRows - 1) * tileGap;
                     float contentRelY = curRelY + headerH + gap;
                     float totalH = headerH + gap + contentH;
-                    hiddenCard = new CardLayout(HIDDEN_GROUP_INDEX, null, relX, curRelY, headerH, contentRelY, contentH, totalH, visibleHidden);
+                    hiddenCard = new CardLayout(HIDDEN_GROUP_INDEX, relX, curRelY, headerH, contentRelY, contentH, totalH, visibleHidden);
                     if (totalH > rowHeight) {
                         rowHeight = totalH;
                     }
@@ -471,7 +448,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         if (hiddenCard == null) {
             List<ResourceLocation> visibleHidden = collectDisplayableTabs(workingHiddenTabs);
             float contentH = topPad + cardPad + tileSize;
-            hiddenCard = new CardLayout(HIDDEN_GROUP_INDEX, null, 0.0F, curRelY, headerH, curRelY + headerH + gap, contentH, headerH + gap + contentH, visibleHidden);
+            hiddenCard = new CardLayout(HIDDEN_GROUP_INDEX, 0.0F, curRelY, headerH, curRelY + headerH + gap, contentH, headerH + gap + contentH, visibleHidden);
         }
 
         return new GridLayout(cards, addRelX, addRelY, hiddenCard, curRelY);
@@ -486,16 +463,16 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             ResourceLocation draggedId = draggingTab.tabId();
             CardLayout hoveredCard = null;
             for (CardLayout card : layout.cards()) {
-                if (mouseRelX >= card.relX - margin && mouseRelX <= card.relX + cardW + margin
-                        && mouseRelY >= card.relY - margin && mouseRelY <= card.relY + card.totalH + margin) {
+                if (mouseRelX >= card.relX() - margin && mouseRelX <= card.relX() + cardW + margin
+                        && mouseRelY >= card.relY() - margin && mouseRelY <= card.relY() + card.totalH() + margin) {
                     hoveredCard = card;
                     break;
                 }
             }
             if (hoveredCard == null) {
                 CardLayout hidden = layout.hiddenCard();
-                if (mouseRelX >= hidden.relX - margin && mouseRelX <= hidden.relX + cardW + margin
-                        && mouseRelY >= hidden.relY - margin && mouseRelY <= hidden.relY + hidden.totalH + margin) {
+                if (mouseRelX >= hidden.relX() - margin && mouseRelX <= hidden.relX() + cardW + margin
+                        && mouseRelY >= hidden.relY() - margin && mouseRelY <= hidden.relY() + hidden.totalH() + margin) {
                     hoveredCard = hidden;
                 }
             }
@@ -510,28 +487,28 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             float step = tileSize + tileGap;
 
             int currentGroupIdx = findGroupIndexOfTab(draggedId);
-            int currentVisibleIdx = currentGroupIdx == hoveredCard.groupIndex
-                    ? hoveredCard.visibleTabs.indexOf(draggedId)
+            int currentVisibleIdx = currentGroupIdx == hoveredCard.groupIndex()
+                    ? hoveredCard.visibleTabs().indexOf(draggedId)
                     : -1;
 
-            int targetVisibleCount = hoveredCard.visibleTabs.size();
-            int maxSlot = currentGroupIdx == hoveredCard.groupIndex
+            int targetVisibleCount = hoveredCard.visibleTabs().size();
+            int maxSlot = currentGroupIdx == hoveredCard.groupIndex()
                     ? Math.max(0, targetVisibleCount - 1)
                     : targetVisibleCount;
 
             int targetSlot;
-            if (mouseRelY < hoveredCard.contentRelY) {
+            if (mouseRelY < hoveredCard.contentRelY()) {
                 targetSlot = 0;
             } else {
-                float localX = mouseRelX - (hoveredCard.relX + cardPad);
-                float localY = mouseRelY - (hoveredCard.contentRelY + topPad);
+                float localX = mouseRelX - (hoveredCard.relX() + cardPad);
+                float localY = mouseRelY - (hoveredCard.contentRelY() + topPad);
                 int col = Math.max(0, Math.min(TILES_PER_ROW - 1, (int) Math.floor(localX / step)));
                 int row = Math.max(0, (int) Math.floor(localY / step));
                 targetSlot = Math.max(0, Math.min(maxSlot, row * TILES_PER_ROW + col));
             }
 
-            if (currentGroupIdx != hoveredCard.groupIndex || currentVisibleIdx != targetSlot) {
-                moveTabToVisibleSlot(currentGroupIdx, draggedId, hoveredCard.groupIndex, targetSlot);
+            if (currentGroupIdx != hoveredCard.groupIndex() || currentVisibleIdx != targetSlot) {
+                moveTabToVisibleSlot(currentGroupIdx, draggedId, hoveredCard.groupIndex(), targetSlot);
                 return true;
             }
             return false;
@@ -544,13 +521,13 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             }
             float inset = 4.0F * unit;
             for (CardLayout card : layout.cards()) {
-                if (card.groupIndex == currentIdx) {
+                if (card.groupIndex() == currentIdx) {
                     continue;
                 }
-                float hitH = Math.max(card.headerH + 34.0F * unit, Math.min(card.totalH, layout.cards().get(currentIdx).totalH));
-                if (mouseRelX >= card.relX + inset && mouseRelX <= card.relX + cardW - inset
-                        && mouseRelY >= card.relY && mouseRelY <= card.relY + hitH) {
-                    moveGroup(currentIdx, card.groupIndex);
+                float hitH = Math.max(card.headerH() + 34.0F * unit, Math.min(card.totalH(), layout.cards().get(currentIdx).totalH()));
+                if (mouseRelX >= card.relX() + inset && mouseRelX <= card.relX() + cardW - inset
+                        && mouseRelY >= card.relY() && mouseRelY <= card.relY() + hitH) {
+                    moveGroup(currentIdx, card.groupIndex());
                     return true;
                 }
             }
@@ -560,54 +537,51 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     }
 
     private void renderAnimatedGrid(GridLayout layout, float originX, float originY, float cardW, float unit,
-                                    float animAlpha, float openElapsed, float panelAlpha, boolean backdropOnly, boolean animations) {
+                                    float animAlpha, float openElapsed, float panelAlpha, RenderPass pass) {
         for (CardLayout card : layout.cards()) {
-            AnimPos pos = groupAnim.computeIfAbsent(card.group.id(), k -> new AnimPos());
-            pos.approach(card.relX, card.relY, animAlpha);
+            AnimPos pos = groupAnim.computeIfAbsent(workingGroups.get(card.groupIndex()).id(), k -> new AnimPos());
+            pos.approach(card.relX(), card.relY(), animAlpha);
 
-            float enterRaw = cardEnterProgress(card.groupIndex, openElapsed, backdropOnly || !animations);
+            float enterRaw = cardEnterProgress(card.groupIndex(), openElapsed);
             if (enterRaw <= 0.005F) {
                 continue;
             }
             float cardAlpha = panelAlpha * easeOutCubic(enterRaw);
-            float dropOffset = -(1.0F - easeOutBack(enterRaw, 0.85F)) * 12.0F * unit;
+            float dropOffset = -(1.0F - easeOutBack(enterRaw)) * 12.0F * unit;
 
             float drawX = originX + pos.x;
             float drawY = originY + pos.y + dropOffset;
             ImGui.pushStyleVar(ImGuiStyleVar.Alpha, Math.max(0.01F, cardAlpha));
-            renderGroupCard(card, drawX, drawY, originX, originY, cardW, unit, animAlpha, cardAlpha, backdropOnly);
+            renderGroupCard(card, drawX, drawY, originX, originY, cardW, unit, animAlpha, cardAlpha, pass);
             ImGui.popStyleVar();
         }
 
         CardLayout hidden = layout.hiddenCard();
         AnimPos hiddenPos = groupAnim.computeIfAbsent(HIDDEN_CARD_KEY, k -> new AnimPos());
-        hiddenPos.approach(hidden.relX, hidden.relY, animAlpha);
-        float hiddenRaw = cardEnterProgress(layout.cards().size(), openElapsed, backdropOnly || !animations);
+        hiddenPos.approach(hidden.relX(), hidden.relY(), animAlpha);
+        float hiddenRaw = cardEnterProgress(layout.cards().size(), openElapsed);
         if (hiddenRaw > 0.005F) {
             float hiddenAlpha = panelAlpha * easeOutCubic(hiddenRaw);
-            float hiddenDrop = -(1.0F - easeOutBack(hiddenRaw, 0.85F)) * 12.0F * unit;
+            float hiddenDrop = -(1.0F - easeOutBack(hiddenRaw)) * 12.0F * unit;
             ImGui.pushStyleVar(ImGuiStyleVar.Alpha, Math.max(0.01F, hiddenAlpha));
             renderHiddenCard(hidden, originX + hiddenPos.x, originY + hiddenPos.y + hiddenDrop,
-                    originX, originY, cardW, unit, animAlpha, hiddenAlpha, backdropOnly);
+                    originX, originY, cardW, unit, animAlpha, hiddenAlpha, pass);
             ImGui.popStyleVar();
         }
 
         AnimPos addPos = groupAnim.computeIfAbsent(ADD_CARD_KEY, k -> new AnimPos());
         addPos.approach(layout.addRelX(), layout.addRelY(), animAlpha);
-        float addRaw = cardEnterProgress(layout.cards().size() + 1, openElapsed, backdropOnly || !animations);
+        float addRaw = cardEnterProgress(layout.cards().size() + 1, openElapsed);
         if (addRaw > 0.005F) {
             float addAlpha = panelAlpha * easeOutCubic(addRaw);
-            float addDrop = -(1.0F - easeOutBack(addRaw, 0.85F)) * 12.0F * unit;
+            float addDrop = -(1.0F - easeOutBack(addRaw)) * 12.0F * unit;
             ImGui.pushStyleVar(ImGuiStyleVar.Alpha, Math.max(0.01F, addAlpha));
-            renderAddCard(originX + addPos.x, originY + addPos.y + addDrop, cardW, unit, backdropOnly);
+            renderAddCard(originX + addPos.x, originY + addPos.y + addDrop, cardW, unit, pass);
             ImGui.popStyleVar();
         }
     }
 
-    private static float cardEnterProgress(int index, float openElapsed, boolean backdropOnly) {
-        if (backdropOnly) {
-            return 1.0F;
-        }
+    private static float cardEnterProgress(int index, float openElapsed) {
         float delay = CARD_ENTER_BASE_DELAY + Math.min(index, 12) * CARD_ENTER_STAGGER;
         float t = (openElapsed - delay) / CARD_ENTER_DURATION;
         return Math.max(0.0F, Math.min(1.0F, t));
@@ -618,26 +592,23 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         return 1.0F - inv * inv * inv;
     }
 
-    private static float easeOutBack(float t, float overshoot) {
-        float c = Math.max(0.0F, Math.min(1.0F, t));
-        float c3 = overshoot + 1.0F;
-        float inv = c - 1.0F;
-        return 1.0F + c3 * inv * inv * inv + overshoot * inv * inv;
+    private static float easeOutBack(float t) {
+        float clamped = Math.max(0.0F, Math.min(1.0F, t));
+        float c3 = CARD_ENTER_OVERSHOOT + 1.0F;
+        float inv = clamped - 1.0F;
+        return 1.0F + c3 * inv * inv * inv + CARD_ENTER_OVERSHOOT * inv * inv;
     }
 
     private void renderGroupCard(CardLayout card, float x, float y, float originX, float originY,
-                                 float cardW, float unit, float animAlpha, float cardAlpha, boolean backdropOnly) {
+                                 float cardW, float unit, float animAlpha, float cardAlpha, RenderPass pass) {
         ImDrawList drawList = ImGui.getWindowDrawList();
-        TabGroup group = card.group;
-        int groupIndex = card.groupIndex;
-        float headerH = card.headerH;
+        TabGroup group = workingGroups.get(card.groupIndex());
+        int groupIndex = card.groupIndex();
+        float headerH = card.headerH();
         float gap = HEADER_CONTENT_GAP * unit;
         float cardPad = CARD_PAD * unit;
-        float topPad = TAB_FRAME_TOP_PAD * unit;
-        float tileSize = TILE_SIZE * unit;
-        float tileGap = TILE_GAP * unit;
-        float contentH = card.contentH;
-        float totalH = card.totalH;
+        float contentH = card.contentH();
+        float totalH = card.totalH();
 
         // While dragging a group, leave its target slot completely empty so surrounding cards slide cleanly
         if (group.id().equals(draggingGroupId)) {
@@ -660,7 +631,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 .scrolling(infoW);
         nameText.draw(drawList, infoX, y + cardPad);
 
-        if (!backdropOnly && clickMovingGroupId != null && !isClickMovingSource
+        if (pass.isInteractive() && clickMovingGroupId != null && !isClickMovingSource
                 && ImGui.isMouseHoveringRect(x, y, x + cardW, y + totalH)
                 && ImGui.isMouseClicked(ImGuiMouseButton.Left)) {
             int from = findGroupIndexById(clickMovingGroupId);
@@ -680,13 +651,13 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         ImGui.setCursorScreenPos(infoX, btnY);
         boolean moveClicked = ImGuiWidgets.iconButton(TabImGui.ICON_MOVE,
                 Component.translatable("tab_assembler.editor.move_group"));
-        if (!backdropOnly && ImGui.isItemHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left)
+        if (pass.isInteractive() && ImGui.isItemHovered() && ImGui.isMouseClicked(ImGuiMouseButton.Left)
                 && draggingTab == null && draggingGroupId == null) {
             pendingGroupDragId = group.id();
             pendingGroupDragX = ImGui.getMousePosX();
             pendingGroupDragY = ImGui.getMousePosY();
         }
-        if (!backdropOnly && moveClicked && draggingGroupId == null) {
+        if (pass.isInteractive() && moveClicked && draggingGroupId == null) {
             if (clickMovingGroupId == null) {
                 clickMovingGroupId = group.id();
             } else if (clickMovingGroupId.equals(group.id())) {
@@ -703,7 +674,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         // Button 2: Edit (name, icon, color)
         ImGui.setCursorScreenPos(infoX + btnSize + btnGap, btnY);
         if (ImGuiWidgets.iconButton(TabImGui.ICON_EDIT,
-                Component.translatable("tab_assembler.editor.edit_group")) && !backdropOnly) {
+                Component.translatable("tab_assembler.editor.edit_group")) && pass.isInteractive()) {
             clickMovingGroupId = null;
             pendingAction = () -> {
                 if (minecraft != null) {
@@ -725,7 +696,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         if (!canDelete) {
             ImGui.endDisabled();
         }
-        if (!backdropOnly && canDelete && deleteClicked) {
+        if (pass.isInteractive() && canDelete && deleteClicked) {
             clickMovingGroupId = null;
             pendingDeleteIndex = groupIndex;
             openDeletePopup = true;
@@ -733,24 +704,24 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
         // 2. Content tabs box using the custom tab_frame texture
         float contentY = y + headerH + gap;
-        renderTabFrameContent(drawList, card.visibleTabs, x, contentY, originX, originY, cardW, contentH,
-                unit, animAlpha, cardAlpha, backdropOnly, "tab_assembler.editor.empty_group");
+        renderTabFrameContent(drawList, card.visibleTabs(), x, contentY, originX, originY, cardW, contentH,
+                unit, animAlpha, cardAlpha, pass, "tab_assembler.editor.empty_group");
 
         ImGui.popID();
     }
 
     private void renderHiddenCard(CardLayout card, float x, float y, float originX, float originY,
-                                  float cardW, float unit, float animAlpha, float cardAlpha, boolean backdropOnly) {
+                                  float cardW, float unit, float animAlpha, float cardAlpha, RenderPass pass) {
         ImDrawList drawList = ImGui.getWindowDrawList();
-        float headerH = card.headerH;
+        float headerH = card.headerH();
         float gap = HEADER_CONTENT_GAP * unit;
-        float contentH = card.contentH;
+        float contentH = card.contentH();
 
         ImGui.pushID("group_hidden");
 
         // 1. Dashed header box with centered "hidden" label
-        boolean dragHovered = !backdropOnly && draggingTab != null
-                && ImGui.isMouseHoveringRect(x, y, x + cardW, y + card.totalH);
+        boolean dragHovered = pass.isInteractive() && draggingTab != null
+                && ImGui.isMouseHoveringRect(x, y, x + cardW, y + card.totalH());
         int dashColor = TabImGui.colorU32(dragHovered ? 0x555555 : 0x7A7A7A, cardAlpha);
         drawDashedRect(drawList, x, y, cardW, headerH, unit, dashColor);
 
@@ -763,14 +734,13 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
         // 2. Content tabs box using the custom tab_frame texture
         float contentY = y + headerH + gap;
-        renderTabFrameContent(drawList, card.visibleTabs, x, contentY, originX, originY, cardW, contentH,
-                unit, animAlpha, cardAlpha, backdropOnly, "tab_assembler.editor.empty_hidden");
+        renderTabFrameContent(drawList, card.visibleTabs(), x, contentY, originX, originY, cardW, contentH,
+                unit, animAlpha, cardAlpha, pass, "tab_assembler.editor.empty_hidden");
 
         ImGui.popID();
     }
 
     private static void drawDashedRect(ImDrawList drawList, float x, float y, float w, float h, float unit, int color) {
-        float t = unit;
         float dash = 6.0F * unit;
         float gap = 4.0F * unit;
         float step = dash + gap;
@@ -779,12 +749,12 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         float y1 = y + h;
 
         // Top & bottom dashed edges (symmetric with crisp corner pieces)
-        drawDashedHorizontal(drawList, x, x1, y, t, dash, step, color);
-        drawDashedHorizontal(drawList, x, x1, y1 - t, t, dash, step, color);
+        drawDashedHorizontal(drawList, x, x1, y, unit, dash, step, color);
+        drawDashedHorizontal(drawList, x, x1, y1 - unit, unit, dash, step, color);
 
         // Left & right dashed edges
-        drawDashedVertical(drawList, y, y1, x, t, dash, step, color);
-        drawDashedVertical(drawList, y, y1, x1 - t, t, dash, step, color);
+        drawDashedVertical(drawList, y, y1, x, unit, dash, step, color);
+        drawDashedVertical(drawList, y, y1, x1 - unit, unit, dash, step, color);
     }
 
     private static void drawDashedHorizontal(ImDrawList drawList, float startX, float endX, float y,
@@ -824,7 +794,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     private void renderTabFrameContent(ImDrawList drawList, List<ResourceLocation> visibleTabs,
                                        float x, float contentY, float originX, float originY,
                                        float cardW, float contentH, float unit, float animAlpha,
-                                       float cardAlpha, boolean backdropOnly, String emptyLangKey) {
+                                       float cardAlpha, RenderPass pass, String emptyLangKey) {
         float cardPad = CARD_PAD * unit;
         float topPad = TAB_FRAME_TOP_PAD * unit;
         float tileSize = TILE_SIZE * unit;
@@ -841,19 +811,19 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             return;
         }
 
-        for (int t = 0; t < visibleTabs.size(); t++) {
-            ResourceLocation tabId = visibleTabs.get(t);
-            CustomTab workingCustom = findWorkingCustomTab(tabId);
-            CreativeModeTab tab = workingCustom == null ? RegistryCompat.getTab(tabId) : null;
-            ItemStack icon = workingCustom != null
-                    ? workingCustom.iconStack()
-                    : (tab != null ? tab.getIconItem() : new ItemStack(Items.BARRIER));
-            Component tabName = workingCustom != null
-                    ? workingCustom.displayName()
-                    : (tab != null ? tab.getDisplayName() : Component.literal(tabId.toString()));
+        for (int tileIdx = 0; tileIdx < visibleTabs.size(); tileIdx++) {
+            ResourceLocation tabId = visibleTabs.get(tileIdx);
+            Optional<CustomTab> workingCustom = findWorkingCustomTab(tabId);
+            Optional<CreativeModeTab> tab = workingCustom.isPresent() ? Optional.empty() : RegistryCompat.getTab(tabId);
+            ItemStack icon = workingCustom.map(CustomTab::iconStack)
+                    .or(() -> tab.map(CreativeModeTab::getIconItem))
+                    .orElseGet(() -> new ItemStack(Items.BARRIER));
+            Component tabName = workingCustom.map(CustomTab::displayName)
+                    .or(() -> tab.map(CreativeModeTab::getDisplayName))
+                    .orElseGet(() -> Component.literal(tabId.toString()));
 
-            int col = t % TILES_PER_ROW;
-            int row = t / TILES_PER_ROW;
+            int col = tileIdx % TILES_PER_ROW;
+            int row = tileIdx / TILES_PER_ROW;
             float targetRelX = (x - originX) + cardPad + col * (tileSize + tileGap);
             float targetRelY = (contentY - originY) + topPad + row * (tileSize + tileGap);
 
@@ -873,16 +843,16 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             ImGui.setCursorScreenPos(tx, ty);
             ImGui.pushID("tab_" + tabId);
             ImGui.invisibleButton("##tile", tileSize, tileSize);
-            boolean hovered = !backdropOnly && ImGui.isItemHovered();
+            boolean hovered = pass.isInteractive() && ImGui.isItemHovered();
 
-            if (!backdropOnly && hovered && ImGui.isMouseClicked(ImGuiMouseButton.Left)
+            if (pass.isInteractive() && hovered && ImGui.isMouseClicked(ImGuiMouseButton.Left)
                     && draggingTab == null && draggingGroupId == null && clickMovingGroupId == null) {
                 pendingTabPress = new DragTab(tabId, icon.copy(), tabName,
                         ImGui.getMousePosX(), ImGui.getMousePosY());
             }
 
             boolean isHovered = hovered && draggingTab == null;
-            ResourceLocation tileSprite = workingCustom != null
+            ResourceLocation tileSprite = workingCustom.isPresent()
                     ? (isHovered ? TabImGui.SPRITE_CUSTOM_TAB_TILE_HOVERED : TabImGui.SPRITE_CUSTOM_TAB_TILE)
                     : (isHovered ? TabImGui.SPRITE_TAB_TILE_HOVERED : TabImGui.SPRITE_TAB_TILE);
             ImGuiSprite.of(tileSprite).withAlpha(cardAlpha).draw(drawList, tx, ty, tileSize, tileSize);
@@ -898,14 +868,14 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         }
     }
 
-    private void renderAddCard(float x, float y, float cardW, float unit, boolean backdropOnly) {
+    private void renderAddCard(float x, float y, float cardW, float unit, RenderPass pass) {
         float h = HEADER_H * unit;
         ImGui.setCursorScreenPos(x, y);
         if (ImGuiButton.of(Component.translatable("tab_assembler.editor.add_group"))
                 .withStyle(ImGuiButtonStyle.NORMAL)
                 .withSize(cardW, h)
                 .withId("add_group_btn")
-                .submit() && !backdropOnly) {
+                .submit() && pass.isInteractive()) {
             clickMovingGroupId = null;
             String newId = TabGroupManager.get().nextUniqueGroupId(workingGroups);
             String defaultName = Component.translatable("tab_assembler.group.new").getString();
@@ -920,7 +890,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         }
     }
 
-    private void renderFooter(float pad, float innerW, float unit, boolean backdropOnly) {
+    private void renderFooter(float pad, float innerW, float unit, RenderPass pass) {
         float btnH = 18.0F * unit;
         float gap = 4.0F * unit;
         float resetW = 86.0F * unit;
@@ -936,11 +906,9 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     .withStyle(ImGuiButtonStyle.NORMAL)
                     .withSize(resetW, btnH)
                     .withId("editor_reset")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 openResetPopup = true;
             }
-            ImGui.sameLine();
-            ImGui.setCursorPosX(rightStart);
         } else {
             float addW = 46.0F * unit;
             float copyW = 64.0F * unit;
@@ -949,7 +917,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     .withStyle(ImGuiButtonStyle.NORMAL)
                     .withSize(addW, btnH)
                     .withId("custom_tab_add")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 createNewCustomTab();
             }
             ImGui.sameLine(0.0F, gap);
@@ -957,18 +925,18 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     .withStyle(ImGuiButtonStyle.NORMAL)
                     .withSize(copyW, btnH)
                     .withId("custom_tab_copy")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 copyTabSearch.set("");
                 openCopyTabPopup = true;
             }
-            ImGui.sameLine();
-            ImGui.setCursorPosX(rightStart);
         }
+        ImGui.sameLine();
+        ImGui.setCursorPosX(rightStart);
         if (ImGuiButton.of(Component.translatable("tab_assembler.editor.cancel"))
                 .withStyle(ImGuiButtonStyle.NORMAL)
                 .withSize(cancelW, btnH)
                 .withId("editor_cancel")
-                .submit() && !backdropOnly) {
+                .submit() && pass.isInteractive()) {
             pendingAction = this::onClose;
         }
         ImGui.sameLine(0.0F, gap);
@@ -976,7 +944,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 .withStyle(ImGuiButtonStyle.PRIMARY)
                 .withSize(saveW, btnH)
                 .withId("editor_save")
-                .submit() && !backdropOnly) {
+                .submit() && pass.isInteractive()) {
             pendingAction = () -> {
                 TabGroupManager.get().applyEditedGroups(workingGroups, workingHiddenTabs, workingCustomTabs);
                 onClose();
@@ -1009,7 +977,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             ImDrawList fg = ImGui.getForegroundDrawList();
             float gx = mx - tileSize * 0.5F;
             float gy = my - tileSize * 0.5F;
-            ResourceLocation dragSprite = findWorkingCustomTab(draggingTab.tabId()) != null
+            ResourceLocation dragSprite = findWorkingCustomTab(draggingTab.tabId()).isPresent()
                     ? TabImGui.SPRITE_CUSTOM_TAB_TILE_HOVERED
                     : TabImGui.SPRITE_TAB_TILE_HOVERED;
             ImGuiSprite.of(dragSprite).draw(fg, gx, gy, tileSize, tileSize);
@@ -1073,8 +1041,8 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
     private void saveDragBackup() {
         List<TabGroup> snap = new ArrayList<>(workingGroups.size());
-        for (TabGroup g : workingGroups) {
-            snap.add(g.copy());
+        for (TabGroup group : workingGroups) {
+            snap.add(group.copy());
         }
         dragBackup = snap;
         dragHiddenBackup = new ArrayList<>(workingHiddenTabs);
@@ -1110,8 +1078,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     POPUP_DELETE,
                     msg,
                     Component.translatable("tab_assembler.editor.confirm_delete"),
-                    Component.translatable("tab_assembler.editor.cancel"),
-                    true
+                    Component.translatable("tab_assembler.editor.cancel")
             );
             if (res == -1) {
                 anyPopupOpen = true;
@@ -1128,18 +1095,17 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
             openDeleteCustomTabPopup = false;
         }
         if (pendingDeleteCustomTabId != null) {
-            CustomTab target = findWorkingCustomTab(pendingDeleteCustomTabId);
-            if (target == null) {
+            Optional<CustomTab> target = findWorkingCustomTab(pendingDeleteCustomTabId);
+            if (target.isEmpty()) {
                 pendingDeleteCustomTabId = null;
             } else {
                 Component msg = Component.translatable("tab_assembler.editor.custom_tabs.delete_confirm",
-                        target.displayName().getString());
+                        target.get().displayName().getString());
                 int res = TabImGui.confirmPopup(
                         POPUP_DELETE_CUSTOM_TAB,
                         msg,
                         Component.translatable("tab_assembler.editor.confirm_delete"),
-                        Component.translatable("tab_assembler.editor.cancel"),
-                        true
+                        Component.translatable("tab_assembler.editor.cancel")
                 );
                 if (res == -1) {
                     anyPopupOpen = true;
@@ -1168,8 +1134,7 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                 POPUP_RESET,
                 Component.translatable("tab_assembler.editor.reset_confirm"),
                 Component.translatable("tab_assembler.editor.confirm_reset"),
-                Component.translatable("tab_assembler.editor.cancel"),
-                true
+                Component.translatable("tab_assembler.editor.cancel")
         );
         if (resetRes == -1) {
             anyPopupOpen = true;
@@ -1190,21 +1155,22 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         }
     }
 
-    private @Nullable CustomTab findWorkingCustomTab(ResourceLocation tabId) {
-        for (CustomTab ct : workingCustomTabs) {
-            if (ct.id().equals(tabId)) {
-                return ct;
+    private Optional<CustomTab> findWorkingCustomTab(ResourceLocation tabId) {
+        for (CustomTab customTab : workingCustomTabs) {
+            if (customTab.id().equals(tabId)) {
+                return Optional.of(customTab);
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     private boolean isDisplayableTab(ResourceLocation tabId) {
-        if (findWorkingCustomTab(tabId) != null) {
+        if (findWorkingCustomTab(tabId).isPresent()) {
             return true;
         }
-        CreativeModeTab tab = RegistryCompat.getTab(tabId);
-        return tab != null && !TabGroupManager.isSpecialTab(tab) && activeTabs.contains(tab);
+        return RegistryCompat.getTab(tabId)
+                .filter(tab -> !TabGroupManager.isSpecialTab(tab) && activeTabs.contains(tab))
+                .isPresent();
     }
 
     private boolean renderCopyTabPopup(float unit) {
@@ -1274,9 +1240,9 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
                     continue;
                 }
                 Component displayName = tab.getDisplayName();
-                ResourceLocation tabId = RegistryCompat.getTabId(tab);
+                Optional<ResourceLocation> tabId = RegistryCompat.getTabId(tab);
                 String nameLower = displayName.getString().toLowerCase(Locale.ROOT);
-                String idLower = tabId != null ? tabId.toString().toLowerCase(Locale.ROOT) : "";
+                String idLower = tabId.map(id -> id.toString().toLowerCase(Locale.ROOT)).orElse("");
                 if (!query.isEmpty() && !nameLower.contains(query) && !idLower.contains(query)) {
                     continue;
                 }
@@ -1404,9 +1370,9 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
 
     private void placeNewCustomTabInFallbackGroup(ResourceLocation newId) {
         TabGroup target = null;
-        for (TabGroup g : workingGroups) {
-            if (TabGroupManager.MISC_GROUP_ID.equals(g.id())) {
-                target = g;
+        for (TabGroup group : workingGroups) {
+            if (TabGroupManager.MISC_GROUP_ID.equals(group.id())) {
+                target = group;
                 break;
             }
         }
@@ -1448,10 +1414,10 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         customTabsPanel.selectTab(copy);
 
         boolean placed = false;
-        for (TabGroup g : workingGroups) {
-            int tabIdx = g.tabs().indexOf(tabId);
+        for (TabGroup group : workingGroups) {
+            int tabIdx = group.tabs().indexOf(tabId);
             if (tabIdx >= 0) {
-                g.tabs().add(tabIdx + 1, newId);
+                group.tabs().add(tabIdx + 1, newId);
                 placed = true;
                 break;
             }
@@ -1469,19 +1435,23 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     }
 
     private void requestDeleteCustomTab(ResourceLocation tabId) {
-        if (findWorkingCustomTab(tabId) != null) {
+        if (findWorkingCustomTab(tabId).isPresent()) {
             pendingDeleteCustomTabId = tabId;
             openDeleteCustomTabPopup = true;
         }
     }
 
     private void deleteCustomTab(ResourceLocation tabId) {
-        workingCustomTabs.removeIf(ct -> ct.id().equals(tabId));
+        workingCustomTabs.removeIf(customTab -> customTab.id().equals(tabId));
         workingHiddenTabs.remove(tabId);
-        for (TabGroup g : workingGroups) {
-            g.tabs().remove(tabId);
+        for (TabGroup group : workingGroups) {
+            group.tabs().remove(tabId);
         }
-        customTabsPanel.selectTab(workingCustomTabs.isEmpty() ? null : workingCustomTabs.get(0));
+        if (workingCustomTabs.isEmpty()) {
+            customTabsPanel.clearSelection();
+        } else {
+            customTabsPanel.selectTab(workingCustomTabs.get(0));
+        }
     }
 
     private List<ResourceLocation> collectDisplayableTabs(List<ResourceLocation> tabs) {
@@ -1506,14 +1476,14 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         return -1;
     }
 
-    private @Nullable List<ResourceLocation> tabListForIndex(int groupIndex) {
+    private Optional<List<ResourceLocation>> tabListForIndex(int groupIndex) {
         if (groupIndex == HIDDEN_GROUP_INDEX) {
-            return workingHiddenTabs;
+            return Optional.of(workingHiddenTabs);
         }
         if (groupIndex >= 0 && groupIndex < workingGroups.size()) {
-            return workingGroups.get(groupIndex).tabs();
+            return Optional.of(workingGroups.get(groupIndex).tabs());
         }
-        return null;
+        return Optional.empty();
     }
 
     private int findGroupIndexById(String groupId) {
@@ -1526,14 +1496,12 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
     }
 
     private void moveTabToVisibleSlot(int fromGroupIdx, ResourceLocation tabId, int toGroupIdx, int visibleTargetIdx) {
-        List<ResourceLocation> fromTabs = tabListForIndex(fromGroupIdx);
-        List<ResourceLocation> toTabs = tabListForIndex(toGroupIdx);
-        if (fromTabs == null || toTabs == null) {
+        Optional<List<ResourceLocation>> fromTabs = tabListForIndex(fromGroupIdx);
+        Optional<List<ResourceLocation>> targetTabs = tabListForIndex(toGroupIdx);
+        if (fromTabs.isEmpty() || targetTabs.isEmpty() || !fromTabs.get().remove(tabId)) {
             return;
         }
-        if (!fromTabs.remove(tabId)) {
-            return;
-        }
+        List<ResourceLocation> toTabs = targetTabs.get();
         if (visibleTargetIdx < 0) {
             toTabs.add(tabId);
             return;
@@ -1568,9 +1536,9 @@ public final class TabEditorScreen extends ImGuiScreen implements TabImGui.Backd
         }
         TabGroup removed = workingGroups.remove(index);
         TabGroup fallback = null;
-        for (TabGroup g : workingGroups) {
-            if (TabGroupManager.MISC_GROUP_ID.equals(g.id())) {
-                fallback = g;
+        for (TabGroup group : workingGroups) {
+            if (TabGroupManager.MISC_GROUP_ID.equals(group.id())) {
+                fallback = group;
                 break;
             }
         }

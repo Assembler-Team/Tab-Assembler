@@ -56,14 +56,15 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
 
     @Override
     public void renderImGuiBackdrop() {
-        TabImGui.renderBackdrop(parent, 1, false);
-        renderWindow(true);
+        TabImGui.renderBackdrop(parent, 1, TabImGui.VeilOrder.KEEP);
+        renderWindow(RenderPass.BACKDROP);
     }
 
     @Override
     public void renderImGui() {
-        TabImGui.renderBackdrop(parent, 1, focusRequested);
-        renderWindow(false);
+        TabImGui.renderBackdrop(parent, 1,
+                focusRequested ? TabImGui.VeilOrder.BRING_TO_FRONT : TabImGui.VeilOrder.KEEP);
+        renderWindow(RenderPass.INTERACTIVE);
         if (pendingAction != null) {
             Runnable action = pendingAction;
             pendingAction = null;
@@ -71,7 +72,7 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
         }
     }
 
-    private void renderWindow(boolean backdropOnly) {
+    private void renderWindow(RenderPass pass) {
         float unit = ImGuiScaling.guiPixel();
         float pad = 8.0F * unit;
         float displayW = ImGui.getIO().getDisplaySizeX();
@@ -81,7 +82,7 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
         ImGui.setNextWindowPos(displayW * 0.5F, ImGui.getIO().getDisplaySizeY() * 0.5F,
                 ImGuiCond.Always, 0.5F, 0.5F);
         ImGui.setNextWindowSizeConstraints(winW, 0.0F, winW, Float.MAX_VALUE);
-        if (!backdropOnly && focusRequested) {
+        if (pass.isInteractive() && focusRequested) {
             ImGui.setNextWindowFocus();
             focusRequested = false;
         }
@@ -91,7 +92,7 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
 
         int flags = ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoSavedSettings
                 | ImGuiWindowFlags.AlwaysAutoResize;
-        if (backdropOnly) {
+        if (pass.isBackdrop()) {
             flags |= TabImGui.BACKDROP_FLAGS;
         }
 
@@ -101,12 +102,12 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
             ImGuiWidgets.separator();
 
             if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.animations"),
-                    animations) && !backdropOnly) {
+                    animations) && pass.isInteractive()) {
                 TabGroupManager.get().setAnimationsEnabled(animations.get());
             }
 
             if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.sober_tabs"),
-                    soberTabs) && !backdropOnly) {
+                    soberTabs) && pass.isInteractive()) {
                 TabGroupManager.get().setSoberTabsEnabled(soberTabs.get());
             }
 
@@ -125,7 +126,7 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
             ImGui.setNextItemWidth(dropdownW);
             if (ImGuiWidgets.beginDropdown("recognition_algorithm", currentAlgo.displayName())) {
                 for (RecognitionAlgorithm algo : RecognitionAlgorithm.values()) {
-                    if (ImGuiWidgets.dropdownOption(algo.displayName()) && !backdropOnly) {
+                    if (ImGuiWidgets.dropdownOption(algo.displayName()) && pass.isInteractive()) {
                         TabGroupManager.get().setRecognitionAlgorithm(algo);
                     }
                 }
@@ -159,7 +160,7 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
                     .withStyle(ImGuiButtonStyle.PRIMARY)
                     .withSize(btnW, btnH)
                     .withId("settings_done")
-                    .submit() && !backdropOnly) {
+                    .submit() && pass.isInteractive()) {
                 pendingAction = this::onClose;
             }
         }

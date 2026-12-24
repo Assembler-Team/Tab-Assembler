@@ -2,11 +2,11 @@ package net.to0pa.tab_assembler.client.data;
 
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.resources.ResourceLocation;
-import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * Official Modrinth mod category tags ordered by creative-tab specificity.
@@ -57,37 +57,22 @@ public enum ModrinthCategory {
         return I18n.exists(key) ? I18n.get(key) : fallbackName;
     }
 
-    public ResourceLocation iconItem() {
-        return iconItem;
-    }
-
-    public int color() {
-        return color;
-    }
-
     public TabGroup createGroup(List<ResourceLocation> tabs) {
         return new TabGroup(groupId(), displayName(), iconItem, color, tabs);
     }
 
-    public static @Nullable ModrinthCategory pickBest(ModrinthTagResolver.@Nullable ModrinthProjectTags tags) {
-        if (tags == null || tags.isEmpty()) {
-            return null;
-        }
-        ModrinthCategory primary = pickBest(tags.primary());
-        return primary != null ? primary : pickBest(tags.additional());
+    public static Optional<ModrinthCategory> pickBest(ModrinthTagResolver.ModrinthProjectTags tags) {
+        return pickBest(tags.primary()).or(() -> pickBest(tags.additional()));
     }
 
-    public static @Nullable ModrinthCategory pickBest(Collection<String> rawTags) {
-        if (rawTags == null || rawTags.isEmpty()) {
-            return null;
-        }
+    public static Optional<ModrinthCategory> pickBest(Collection<String> rawTags) {
         for (ModrinthCategory candidate : values()) {
             for (String raw : rawTags) {
                 if (candidate.slug.equals(raw.toLowerCase(Locale.ROOT))) {
-                    return candidate;
+                    return Optional.of(candidate);
                 }
             }
         }
-        return null;
+        return Optional.empty();
     }
 }

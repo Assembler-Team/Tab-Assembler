@@ -1,6 +1,8 @@
 package net.to0pa.tab_assembler.client.data;
 
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -20,23 +22,31 @@ public final class TabGroup {
     public static final ResourceLocation DEFAULT_NEW_ICON = ResourceLocation.fromNamespaceAndPath("minecraft", "book");
 
     public static final Codec<Integer> HEX_COLOR_CODEC = Codec.either(Codec.STRING, Codec.INT).xmap(
-            either -> either.map(TabGroup::parseHexColor, i -> i & 0xFFFFFF),
-            color -> com.mojang.datafixers.util.Either.left(formatHexColor(color))
+            either -> either.map(TabGroup::parseHexColor, rgb -> rgb & 0xFFFFFF),
+            color -> Either.left(formatHexColor(color))
     );
 
+    private record Appearance(String name, ResourceLocation iconItem, int color) {
+        static final MapCodec<Appearance> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+                Codec.STRING.fieldOf("name").forGetter(Appearance::name),
+                ResourceLocation.CODEC.optionalFieldOf("icon")
+                        .xmap(opt -> opt.orElse(DEFAULT_MISC_ICON), Optional::of)
+                        .forGetter(Appearance::iconItem),
+                HEX_COLOR_CODEC.optionalFieldOf("color")
+                        .xmap(opt -> opt.orElse(DEFAULT_VANILLA_COLOR), Optional::of)
+                        .forGetter(Appearance::color)
+        ).apply(instance, Appearance::new));
+    }
+
+    // The appearance is nested to keep the key order, see TabGroupConfig.CODEC
     public static final Codec<TabGroup> CODEC = RecordCodecBuilder.create(instance -> instance.group(
             Codec.STRING.fieldOf("id").forGetter(TabGroup::id),
-            Codec.STRING.fieldOf("name").forGetter(TabGroup::name),
-            ResourceLocation.CODEC.optionalFieldOf("icon")
-                    .xmap(opt -> opt.orElse(DEFAULT_MISC_ICON), Optional::of)
-                    .forGetter(TabGroup::iconItem),
-            HEX_COLOR_CODEC.optionalFieldOf("color")
-                    .xmap(opt -> opt.orElse(DEFAULT_VANILLA_COLOR), Optional::of)
-                    .forGetter(TabGroup::color),
+            Appearance.MAP_CODEC.forGetter(group -> new Appearance(group.name, group.iconItem, group.color)),
             ResourceLocation.CODEC.listOf().optionalFieldOf("tabs")
                     .xmap(opt -> opt.orElse(List.of()), Optional::of)
                     .forGetter(TabGroup::tabs)
-    ).apply(instance, TabGroup::new));
+    ).apply(instance, (id, appearance, tabs) ->
+            new TabGroup(id, appearance.name(), appearance.iconItem(), appearance.color(), tabs)));
 
     private final String id;
     private String name;

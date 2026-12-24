@@ -36,6 +36,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -72,7 +73,7 @@ final class CustomTabsPanel {
         int rowEndEntryIndex;
 
         static PreviewRow category(int entryIndex, String name, boolean collapsed, int rowStart, int rowEnd) {
-            return new PreviewRow(true, entryIndex, name, collapsed, null, 0, rowStart, rowEnd);
+            return new PreviewRow(true, entryIndex, name, collapsed, new int[0], 0, rowStart, rowEnd);
         }
 
         static PreviewRow items(int[] slotEntryIndices, int itemCount, int rowStart, int rowEnd) {
@@ -80,7 +81,7 @@ final class CustomTabsPanel {
         }
 
         private PreviewRow(boolean isCategory, int categoryEntryIndex, String categoryName, boolean collapsed,
-                           int @Nullable [] slotEntryIndices, int itemCount, int rowStartEntryIndex, int rowEndEntryIndex) {
+                           int[] slotEntryIndices, int itemCount, int rowStartEntryIndex, int rowEndEntryIndex) {
             this.isCategory = isCategory;
             this.categoryEntryIndex = categoryEntryIndex;
             this.categoryName = categoryName;
@@ -154,10 +155,6 @@ final class CustomTabsPanel {
         }
     }
 
-    float leftColumnWidth(float unit) {
-        return LEFT_COL_W * unit;
-    }
-
     boolean isDragging() {
         return draggingPreviewEntryIndex >= 0 || draggingCatalogItem != null || draggingCategory != null;
     }
@@ -177,10 +174,10 @@ final class CustomTabsPanel {
 
     void cancelDrag() {
         if (draggingPreviewEntryIndex >= 0 && previewDragBackup != null && draggingPreviewTabId != null) {
-            for (CustomTab ct : workingCustomTabs) {
-                if (ct.id().equals(draggingPreviewTabId)) {
-                    ct.entries().clear();
-                    ct.entries().addAll(previewDragBackup);
+            for (CustomTab customTab : workingCustomTabs) {
+                if (customTab.id().equals(draggingPreviewTabId)) {
+                    customTab.entries().clear();
+                    customTab.entries().addAll(previewDragBackup);
                     break;
                 }
             }
@@ -207,47 +204,48 @@ final class CustomTabsPanel {
         categoryDropRow = -1;
     }
 
-    void selectTab(@Nullable CustomTab tab) {
+    void selectTab(CustomTab tab) {
         cancelInteraction();
-        if (tab == null) {
-            selectedTabId = null;
-            syncedNameTabId = null;
-            nameField.set("");
-        } else {
-            selectedTabId = tab.id();
-            syncedNameTabId = tab.id();
-            nameField.set(tab.name());
-        }
+        selectedTabId = tab.id();
+        syncedNameTabId = tab.id();
+        nameField.set(tab.name());
     }
 
-    @Nullable CustomTab selectedTab() {
+    void clearSelection() {
+        cancelInteraction();
+        selectedTabId = null;
+        syncedNameTabId = null;
+        nameField.set("");
+    }
+
+    private Optional<CustomTab> selectedTab() {
         if (selectedTabId == null) {
-            return null;
+            return Optional.empty();
         }
-        for (CustomTab ct : workingCustomTabs) {
-            if (ct.id().equals(selectedTabId)) {
-                return ct;
+        for (CustomTab customTab : workingCustomTabs) {
+            if (customTab.id().equals(selectedTabId)) {
+                return Optional.of(customTab);
             }
         }
         if (!workingCustomTabs.isEmpty()) {
             CustomTab first = workingCustomTabs.get(0);
             selectTab(first);
-            return first;
+            return Optional.of(first);
         }
         selectedTabId = null;
         syncedNameTabId = null;
-        return null;
+        return Optional.empty();
     }
 
     private Set<Integer> collapsedSet(ResourceLocation tabId) {
-        return editorCollapsed.computeIfAbsent(tabId, k -> new HashSet<>());
+        return editorCollapsed.computeIfAbsent(tabId, key -> new HashSet<>());
     }
 
-    void render(Screen hostScreen, float pad, float innerW, float bodyH, float unit, boolean backdropOnly,
+    void render(Screen hostScreen, float innerW, float bodyH, float unit, RenderPass pass,
                 Consumer<Runnable> deferAction, Consumer<ResourceLocation> onDeleteCustomTab) {
         ensureCatalogLoaded();
 
-        float startX = ImGui.getCursorScreenPosX();
+        float leftX = ImGui.getCursorScreenPosX();
         float startY = ImGui.getCursorScreenPosY();
         ImDrawList drawList = ImGui.getWindowDrawList();
 
@@ -255,7 +253,7 @@ final class CustomTabsPanel {
         ImGuiText subTitle = ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.title")
                         .withStyle(ChatFormatting.BOLD))
                 .withColor(TabImGui.DARK_TEXT);
-        subTitle.draw(drawList, startX, startY);
+        subTitle.draw(drawList, leftX, startY);
 
         float colsY = startY + subTitle.height() + 5.0F * unit;
         float colsH = Math.max(60.0F * unit, bodyH - (colsY - startY));
@@ -268,11 +266,10 @@ final class CustomTabsPanel {
         float midW = PREVIEW_COLS * slot + scrollRoom;
         float rightW = Math.max(slot * 3.0F + scrollRoom, innerW - leftW - midW - colGap * 2.0F);
 
-        float leftX = startX;
         float midX = leftX + leftW + colGap;
         float rightX = midX + midW + colGap;
 
-        int childFlags = backdropOnly
+        int childFlags = pass.isBackdrop()
                 ? (ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoScrollWithMouse)
                 : ImGuiWindowFlags.None;
 
@@ -282,7 +279,7 @@ final class CustomTabsPanel {
         float gridY = colsY + topControlsH;
         float gridH = Math.max(slot * 3.0F, colsY + colsH - gridY);
 
-        CustomTab selected = selectedTab();
+        CustomTab selected = selectedTab().orElse(null);
         if (selected != null && !selected.id().equals(syncedNameTabId)) {
             syncedNameTabId = selected.id();
             nameField.set(selected.name());
@@ -295,21 +292,21 @@ final class CustomTabsPanel {
         categoryDropRow = -1;
 
         // --- Column 1 (Left): Custom Tabs list ---
-        renderCustomTabsList(drawList, leftX, colsY, leftW, colsH, labelH, unit, childFlags, backdropOnly, selected);
+        renderCustomTabsList(drawList, leftX, colsY, leftW, colsH, labelH, unit, childFlags, pass, selected);
 
         // --- Column 2 (Middle): Icon + Tab name + Delete + 9-column tab preview ---
         renderPreviewColumn(hostScreen, drawList, midX, colsY, midW, labelH, fieldH, gridY, gridH, slot, unit,
-                childFlags, backdropOnly, selected, deferAction, onDeleteCustomTab);
+                childFlags, pass, selected, deferAction, onDeleteCustomTab);
 
         // --- Column 3 (Right): Items search + draggable category divider + flat item grid ---
         renderCatalogColumn(drawList, rightX, colsY, rightW, labelH, gridY, gridH, slot, unit,
-                childFlags, backdropOnly, selected);
+                childFlags, pass, selected);
 
-        handleDragUpdates(selected, unit, backdropOnly);
+        handleDragUpdates(selected, unit, pass);
     }
 
     private void renderCustomTabsList(ImDrawList drawList, float x, float y, float width, float totalH,
-                                      float labelH, float unit, int childFlags, boolean backdropOnly,
+                                      float labelH, float unit, int childFlags, RenderPass pass,
                                       @Nullable CustomTab selected) {
         ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.list_label"))
                 .withColor(TabImGui.DARK_TEXT)
@@ -347,7 +344,7 @@ final class CustomTabsPanel {
                     ImGui.setCursorScreenPos(tx, ty);
                     ImGui.pushID("custom_tab_tile_" + ct.id());
                     boolean clicked = ImGui.invisibleButton("##ct_tile", tileSize, tileSize);
-                    boolean hovered = !backdropOnly && !isDragging() && ImGui.isItemHovered();
+                    boolean hovered = pass.isInteractive() && !isDragging() && ImGui.isItemHovered();
                     boolean isSelected = selected != null && selected.id().equals(ct.id());
 
                     ResourceLocation tileSprite = isSelected
@@ -364,7 +361,7 @@ final class CustomTabsPanel {
                         ImGuiWidgets.tooltip(ct.displayName(), countLine.copy().withStyle(ChatFormatting.GRAY));
                     }
 
-                    if (clicked && !backdropOnly && !isDragging()) {
+                    if (clicked && pass.isInteractive() && !isDragging()) {
                         selectTab(ct);
                     }
                     ImGui.popID();
@@ -382,7 +379,7 @@ final class CustomTabsPanel {
 
     private void renderPreviewColumn(Screen hostScreen, ImDrawList drawList, float x, float y, float width,
                                      float labelH, float fieldH, float gridY, float gridH, float slot, float unit,
-                                     int childFlags, boolean backdropOnly, @Nullable CustomTab selected,
+                                     int childFlags, RenderPass pass, @Nullable CustomTab selected,
                                      Consumer<Runnable> deferAction, Consumer<ResourceLocation> onDeleteCustomTab) {
         if (selected == null) {
             ImGuiText prompt = ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.select_prompt"))
@@ -396,18 +393,17 @@ final class CustomTabsPanel {
         float iconY = y + labelH + fieldH - slot;
         ImGui.setCursorScreenPos(x, iconY);
         ItemStack iconStack = selected.iconStack();
-        if (ImGuiWidgets.itemSlot("##custom_tab_icon", iconStack) && !backdropOnly) {
-            CustomTab target = selected;
+        if (ImGuiWidgets.itemSlot("##custom_tab_icon", iconStack) && pass.isInteractive()) {
             deferAction.accept(() -> {
                 Minecraft mc = Minecraft.getInstance();
                 mc.setScreen(ItemPickerScreen.items(hostScreen, pick -> {
                     if (!pick.stack().isEmpty()) {
-                        target.setIconItem(RegistryCompat.getItemId(pick.stack().getItem()));
+                        selected.setIconItem(RegistryCompat.getItemId(pick.stack().getItem()));
                     }
                 }));
             });
         }
-        if (!backdropOnly && !isDragging() && ImGui.isItemHovered()) {
+        if (pass.isInteractive() && !isDragging() && ImGui.isItemHovered()) {
             ImGuiWidgets.tooltip(
                     Component.translatable("tab_assembler.editor.custom_tabs.pick_icon"),
                     iconStack.getHoverName().copy().withStyle(ChatFormatting.GRAY)
@@ -426,13 +422,13 @@ final class CustomTabsPanel {
         ImGui.setNextItemWidth(fieldW);
         if (ImGuiWidgets.textField("##custom_tab_name",
                 Component.translatable("tab_assembler.editor.custom_tabs.tab_name_hint").getString(),
-                nameField) && !backdropOnly) {
+                nameField) && pass.isInteractive()) {
             selected.setName(nameField.get());
         }
 
         ImGui.setCursorScreenPos(nameX + fieldW + 3.0F * unit, y + labelH);
         if (ImGuiWidgets.iconButton(TabImGui.ICON_TRASH,
-                Component.translatable("tab_assembler.editor.custom_tabs.delete")) && !backdropOnly) {
+                Component.translatable("tab_assembler.editor.custom_tabs.delete")) && pass.isInteractive()) {
             ResourceLocation toRemove = selected.id();
             deferAction.accept(() -> onDeleteCustomTab.accept(toRemove));
         }
@@ -454,7 +450,7 @@ final class CustomTabsPanel {
             float my = ImGui.getMousePosY();
             float gridPixelW = PREVIEW_COLS * slot;
 
-            boolean mouseInPreview = !backdropOnly
+            boolean mouseInPreview = pass.isInteractive()
                     && mx >= x && mx <= x + width
                     && my >= gridY && my <= gridY + gridH;
 
@@ -478,8 +474,8 @@ final class CustomTabsPanel {
                     && selected.id().equals(draggingPreviewTabId)
                     && draggingPreviewEntryIndex < entries.size()
                     && !rows.isEmpty()) {
-                int rIdx = Math.max(0, Math.min(rows.size() - 1, (int) Math.floor((my - contentOriginY) / slot)));
-                int col = Math.max(0, Math.min(PREVIEW_COLS - 1, (int) Math.floor((mx - contentOriginX) / slot)));
+                int rIdx = cellAt(my - contentOriginY, slot, rows.size());
+                int col = cellAt(mx - contentOriginX, slot, PREVIEW_COLS);
                 PreviewRow hoverRow = rows.get(rIdx);
                 int targetEntryIdx;
                 if (hoverRow.isCategory) {
@@ -503,8 +499,8 @@ final class CustomTabsPanel {
             if (mouseInPreview && draggingCatalogItem != null
                     && selected.id().equals(draggingCatalogItem.tabId())
                     && !rows.isEmpty()) {
-                int rIdx = Math.max(0, Math.min(rows.size() - 1, (int) Math.floor((my - contentOriginY) / slot)));
-                int col = Math.max(0, Math.min(PREVIEW_COLS - 1, (int) Math.floor((mx - contentOriginX) / slot)));
+                int rIdx = cellAt(my - contentOriginY, slot, rows.size());
+                int col = cellAt(mx - contentOriginX, slot, PREVIEW_COLS);
                 PreviewRow hoverRow = rows.get(rIdx);
                 catalogDropRow = rIdx;
                 if (hoverRow.isCategory) {
@@ -516,7 +512,7 @@ final class CustomTabsPanel {
                     catalogDropCol = col;
                 } else {
                     catalogDropEntryIndex = hoverRow.rowEndEntryIndex;
-                    catalogDropCol = Math.min(PREVIEW_COLS - 1, hoverRow.itemCount);
+                    catalogDropCol = hoverRow.itemCount;
                 }
             }
 
@@ -524,7 +520,7 @@ final class CustomTabsPanel {
             if (mouseInPreview && draggingCategory != null
                     && selected.id().equals(draggingCategory.tabId())
                     && !rows.isEmpty()) {
-                int rIdx = Math.max(0, Math.min(rows.size() - 1, (int) Math.floor((my - contentOriginY) / slot)));
+                int rIdx = cellAt(my - contentOriginY, slot, rows.size());
                 float relInRow = (my - contentOriginY) - rIdx * slot;
                 PreviewRow hoverRow = rows.get(rIdx);
                 categoryDropRow = rIdx;
@@ -549,7 +545,7 @@ final class CustomTabsPanel {
                     PreviewRow pRow = finalRows.get(rowIdx);
                     if (pRow.isCategory) {
                         renderPreviewCategoryRow(gridDraw, selected, pRow, rowX, rowY, gridPixelW, slot, unit,
-                                backdropOnly, dragging, collapsed, deferAction);
+                                pass, collapsed, deferAction);
                     } else {
                         for (int col = 0; col < PREVIEW_COLS; col++) {
                             float sx = rowX + col * slot;
@@ -582,7 +578,7 @@ final class CustomTabsPanel {
                             ImGui.setCursorScreenPos(sx, rowY);
                             ImGui.pushID("prev_item_" + entryIdx);
                             ImGui.invisibleButton("##preview_item", slot, slot);
-                            boolean hovered = !backdropOnly && !dragging && ImGui.isItemHovered();
+                            boolean hovered = pass.isInteractive() && !dragging && ImGui.isItemHovered();
                             ImGuiItems.draw(gridDraw, stack, sx + unit, rowY + unit, 16.0F * unit);
 
                             if (hovered) {
@@ -600,8 +596,7 @@ final class CustomTabsPanel {
                                             selected.id(), entryIdx, stack.copy(),
                                             ImGui.getMousePosX(), ImGui.getMousePosY());
                                 } else if (ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
-                                    int removeIdx = entryIdx;
-                                    deferAction.accept(() -> removeEntry(selected.entries(), collapsed, removeIdx));
+                                    deferAction.accept(() -> removeEntry(selected.entries(), collapsed, entryIdx));
                                 }
                             }
                             ImGui.popID();
@@ -625,9 +620,10 @@ final class CustomTabsPanel {
 
     private void renderPreviewCategoryRow(ImDrawList gridDraw, CustomTab selected, PreviewRow pRow,
                                           float rowX, float rowY, float rowW, float slot, float unit,
-                                          boolean backdropOnly, boolean dragging, Set<Integer> collapsed,
+                                          RenderPass pass, Set<Integer> collapsed,
                                           Consumer<Runnable> deferAction) {
         int entryIdx = pRow.categoryEntryIndex;
+        boolean dragging = isDragging();
         boolean isBeingDragged = draggingCategory != null
                 && !draggingCategory.isNew()
                 && draggingCategory.existingEntryIndex() == entryIdx
@@ -640,7 +636,7 @@ final class CustomTabsPanel {
             return;
         }
 
-        boolean rowHovered = !backdropOnly && !dragging
+        boolean rowHovered = pass.isInteractive() && !dragging
                 && ImGui.isMouseHoveringRect(rowX, rowY, rowX + rowW, rowY + slot);
 
         if (rowHovered && !isRenaming) {
@@ -653,10 +649,14 @@ final class CustomTabsPanel {
         ImGui.pushID("prev_cat_" + entryIdx);
         ImGui.setCursorScreenPos(rowX, rowY);
         boolean chevronClicked = ImGui.invisibleButton("##cat_toggle", chevronZoneW, slot);
-        boolean chevronHovered = !backdropOnly && !dragging && ImGui.isItemHovered();
+        boolean chevronHovered = pass.isInteractive() && !dragging && ImGui.isItemHovered();
         int chevronColor = TabImGui.colorU32(chevronHovered ? 0x151515 : TabImGui.DARK_TEXT, 1.0F);
-        drawImGuiChevron(gridDraw, rowX + 3.0F * unit, rowY + 7.0F * unit, unit, pRow.collapsed, chevronColor);
-        if (chevronClicked && !backdropOnly && !dragging) {
+        if (pRow.collapsed) {
+            drawCollapsedChevron(gridDraw, rowX + 3.0F * unit, rowY + 7.0F * unit, unit, chevronColor);
+        } else {
+            drawExpandedChevron(gridDraw, rowX + 3.0F * unit, rowY + 7.0F * unit, unit, chevronColor);
+        }
+        if (chevronClicked && pass.isInteractive() && !dragging) {
             if (!collapsed.add(entryIdx)) {
                 collapsed.remove(entryIdx);
             }
@@ -675,7 +675,7 @@ final class CustomTabsPanel {
                 focusRenameField = false;
             }
             if (ImGuiWidgets.textField("##cat_rename_input", CustomTab.DEFAULT_CATEGORY_NAME, renameCategoryField)
-                    && !backdropOnly && entryIdx >= 0 && entryIdx < selected.entries().size()) {
+                    && pass.isInteractive() && entryIdx >= 0 && entryIdx < selected.entries().size()) {
                 selected.entries().set(entryIdx, CustomTab.Entry.category(renameCategoryField.get()));
             }
             boolean enterPressed = ImGui.isKeyPressed(ImGuiKey.Enter) || ImGui.isKeyPressed(ImGuiKey.KeypadEnter);
@@ -691,14 +691,14 @@ final class CustomTabsPanel {
             if (rowHovered) {
                 ImGui.setCursorScreenPos(removeBtnX, rowY);
                 removeClicked = ImGui.invisibleButton("##cat_del", removeBtnW, slot);
-                removeHovered = !backdropOnly && !dragging && ImGui.isItemHovered();
+                removeHovered = pass.isInteractive() && ImGui.isItemHovered();
             }
 
             // 3. Main bar hitbox (click to rename, drag to move, right-click to delete)
             float barRight = rowHovered ? removeBtnX : (rowX + rowW);
             ImGui.setCursorScreenPos(nameX, rowY);
             ImGui.invisibleButton("##cat_bar_hit", Math.max(4.0F * unit, barRight - nameX), slot);
-            boolean barHovered = !backdropOnly && !dragging && ImGui.isItemHovered();
+            boolean barHovered = pass.isInteractive() && !dragging && ImGui.isItemHovered();
 
             ImGuiText labelText = ImGuiText.of(Component.literal(pRow.categoryName).withStyle(ChatFormatting.BOLD))
                     .withColor(TabImGui.DARK_TEXT);
@@ -724,9 +724,8 @@ final class CustomTabsPanel {
                 }
             }
 
-            if (removeClicked && !backdropOnly && !dragging) {
-                int removeIdx = entryIdx;
-                deferAction.accept(() -> removeEntry(selected.entries(), collapsed, removeIdx));
+            if (removeClicked && pass.isInteractive()) {
+                deferAction.accept(() -> removeEntry(selected.entries(), collapsed, entryIdx));
             } else if (barHovered) {
                 ImGuiWidgets.tooltip(
                         Component.literal(pRow.categoryName).withStyle(ChatFormatting.BOLD),
@@ -738,8 +737,7 @@ final class CustomTabsPanel {
                             selected.id(), entryIdx, pRow.categoryName,
                             ImGui.getMousePosX(), ImGui.getMousePosY());
                 } else if (ImGui.isMouseClicked(ImGuiMouseButton.Right)) {
-                    int removeIdx = entryIdx;
-                    deferAction.accept(() -> removeEntry(selected.entries(), collapsed, removeIdx));
+                    deferAction.accept(() -> removeEntry(selected.entries(), collapsed, entryIdx));
                 }
             }
         }
@@ -748,7 +746,7 @@ final class CustomTabsPanel {
 
     private void renderCatalogColumn(ImDrawList drawList, float x, float y, float width,
                                      float labelH, float gridY, float gridH, float slot, float unit,
-                                     int childFlags, boolean backdropOnly, @Nullable CustomTab selected) {
+                                     int childFlags, RenderPass pass, @Nullable CustomTab selected) {
         ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.items_label"))
                 .withColor(TabImGui.DARK_TEXT)
                 .draw(drawList, x, y);
@@ -757,31 +755,30 @@ final class CustomTabsPanel {
         ImGui.setNextItemWidth(width);
         if (ImGuiWidgets.textField("##custom_tab_item_search",
                 Component.translatable("tab_assembler.editor.custom_tabs.search_hint").getString(),
-                itemSearch) && !backdropOnly) {
+                itemSearch) && pass.isInteractive()) {
             refreshCatalogFilter();
         }
 
         // Draggable full-length category divider widget directly above the item grid
-        float catBarH = slot;
         float catBarGap = 3.0F * unit;
         float catBarW = width - 6.0F * unit;
         ImGui.setCursorScreenPos(x, gridY);
-        ImGui.invisibleButton("##add_category_drag", catBarW, catBarH);
-        boolean catHovered = !backdropOnly && !isDragging() && ImGui.isItemHovered();
+        ImGui.invisibleButton("##add_category_drag", catBarW, slot);
+        boolean catHovered = pass.isInteractive() && !isDragging() && ImGui.isItemHovered();
 
         ResourceLocation catBg = catHovered ? TabImGui.SPRITE_TAB_TILE_HOVERED : TabImGui.SPRITE_TAB_TILE;
-        ImGuiSprite.of(catBg).draw(drawList, x, gridY, catBarW, catBarH);
-        drawImGuiChevron(drawList, x + 5.0F * unit, gridY + 7.0F * unit, unit, false,
+        ImGuiSprite.of(catBg).draw(drawList, x, gridY, catBarW, slot);
+        drawExpandedChevron(drawList, x + 5.0F * unit, gridY + 7.0F * unit, unit,
                 TabImGui.colorU32(TabImGui.DARK_TEXT, 1.0F));
         ImGuiText catLabel = ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.category_item")
                         .withStyle(ChatFormatting.BOLD))
                 .withColor(TabImGui.DARK_TEXT);
         float catLabelX = x + 13.0F * unit;
-        catLabel.draw(drawList, catLabelX, gridY + (catBarH - catLabel.height()) * 0.5F);
+        catLabel.draw(drawList, catLabelX, gridY + (slot - catLabel.height()) * 0.5F);
         float catLineStart = catLabelX + catLabel.width() + 4.0F * unit;
         float catLineEnd = x + catBarW - 5.0F * unit;
         if (catLineStart < catLineEnd) {
-            drawList.addRectFilled(catLineStart, gridY + catBarH * 0.5F, catLineEnd, gridY + catBarH * 0.5F + unit,
+            drawList.addRectFilled(catLineStart, gridY + slot * 0.5F, catLineEnd, gridY + slot * 0.5F + unit,
                     TabImGui.colorU32(CATEGORY_LINE_COLOR, 1.0F));
         }
 
@@ -800,8 +797,8 @@ final class CustomTabsPanel {
         }
 
         // Flat searchable 6-column item catalog
-        float itemsGridY = gridY + catBarH + catBarGap;
-        float itemsGridH = Math.max(slot * 2.0F, gridH - catBarH - catBarGap);
+        float itemsGridY = gridY + slot + catBarGap;
+        float itemsGridH = Math.max(slot * 2.0F, gridH - slot - catBarGap);
         int catalogCols = Math.max(1, (int) Math.floor((width - 6.0F * unit) / slot));
         int minVisibleRows = Math.max(4, (int) Math.ceil(itemsGridH / slot));
         int rows = Math.max(minVisibleRows, (filteredCatalog.size() + catalogCols - 1) / catalogCols);
@@ -832,7 +829,7 @@ final class CustomTabsPanel {
                         ImGui.setCursorScreenPos(sx, rowY);
                         ImGui.pushID(index);
                         ImGui.invisibleButton("##cat_item", slot, slot);
-                        boolean hovered = !backdropOnly && !dragging && ImGui.isItemHovered();
+                        boolean hovered = pass.isInteractive() && !dragging && ImGui.isItemHovered();
 
                         ImGuiItems.draw(catDraw, entry.stack(), sx + unit, rowY + unit, 16.0F * unit);
 
@@ -866,8 +863,8 @@ final class CustomTabsPanel {
         ImGui.popStyleColor();
     }
 
-    private void handleDragUpdates(@Nullable CustomTab selected, float unit, boolean backdropOnly) {
-        if (backdropOnly || selected == null) {
+    private void handleDragUpdates(@Nullable CustomTab selected, float unit, RenderPass pass) {
+        if (pass.isBackdrop() || selected == null) {
             cancelDrag();
             return;
         }
@@ -941,7 +938,7 @@ final class CustomTabsPanel {
                 ImGuiItems.draw(fg, draggingCatalogItem.stack(), mx - 8.0F * unit, my - 8.0F * unit, 16.0F * unit);
                 if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
                     if (catalogDropEntryIndex >= 0) {
-                        int insertIdx = Math.max(0, Math.min(selected.entries().size(), catalogDropEntryIndex));
+                        int insertIdx = Math.min(selected.entries().size(), catalogDropEntryIndex);
                         insertEntry(selected.entries(), collapsed, insertIdx,
                                 CustomTab.Entry.item(draggingCatalogItem.itemId()));
                     }
@@ -982,7 +979,7 @@ final class CustomTabsPanel {
                 if (!ImGui.isMouseDown(ImGuiMouseButton.Left)) {
                     if (categoryDropEntryIndex >= 0) {
                         if (draggingCategory.isNew()) {
-                            int insertIdx = Math.max(0, Math.min(selected.entries().size(), categoryDropEntryIndex));
+                            int insertIdx = Math.min(selected.entries().size(), categoryDropEntryIndex);
                             insertEntry(selected.entries(), collapsed, insertIdx,
                                     CustomTab.Entry.category(CustomTab.DEFAULT_CATEGORY_NAME));
                             startCategoryRename(selected.id(), insertIdx, CustomTab.DEFAULT_CATEGORY_NAME);
@@ -1005,6 +1002,10 @@ final class CustomTabsPanel {
         }
     }
 
+    private static int cellAt(float offset, float cellSize, int cellCount) {
+        return Math.max(0, Math.min(cellCount - 1, (int) Math.floor(offset / cellSize)));
+    }
+
     private void startCategoryRename(ResourceLocation tabId, int entryIndex, String currentName) {
         renamingTabId = tabId;
         renamingEntryIndex = entryIndex;
@@ -1022,7 +1023,7 @@ final class CustomTabsPanel {
         boolean sectionCollapsed = false;
         boolean justSawExpandedCategory = false;
         int afterExpandedCategoryIdx = 0;
-        @Nullable PreviewRow activeCollapsedCategoryRow = null;
+        PreviewRow activeCollapsedCategoryRow = null;
 
         for (int i = 0; i < entries.size(); i++) {
             CustomTab.Entry entry = entries.get(i);
@@ -1094,8 +1095,8 @@ final class CustomTabsPanel {
         entries.add(index, entry);
         if (!collapsed.isEmpty()) {
             Set<Integer> shifted = new HashSet<>();
-            for (int c : collapsed) {
-                shifted.add(c >= index ? c + 1 : c);
+            for (int categoryIdx : collapsed) {
+                shifted.add(categoryIdx >= index ? categoryIdx + 1 : categoryIdx);
             }
             collapsed.clear();
             collapsed.addAll(shifted);
@@ -1109,11 +1110,11 @@ final class CustomTabsPanel {
         entries.remove(index);
         if (!collapsed.isEmpty()) {
             Set<Integer> shifted = new HashSet<>();
-            for (int c : collapsed) {
-                if (c < index) {
-                    shifted.add(c);
-                } else if (c > index) {
-                    shifted.add(c - 1);
+            for (int categoryIdx : collapsed) {
+                if (categoryIdx < index) {
+                    shifted.add(categoryIdx);
+                } else if (categoryIdx > index) {
+                    shifted.add(categoryIdx - 1);
                 }
             }
             collapsed.clear();
@@ -1131,11 +1132,11 @@ final class CustomTabsPanel {
 
         if (!collapsed.isEmpty()) {
             Set<Integer> shifted = new HashSet<>();
-            for (int c : collapsed) {
-                if (c == from) {
+            for (int categoryIdx : collapsed) {
+                if (categoryIdx == from) {
                     continue;
                 }
-                int idx = c > from ? c - 1 : c;
+                int idx = categoryIdx > from ? categoryIdx - 1 : categoryIdx;
                 if (idx >= to) {
                     idx++;
                 }
@@ -1149,20 +1150,20 @@ final class CustomTabsPanel {
         }
     }
 
-    private static void drawImGuiChevron(ImDrawList drawList, float x, float y, float u, boolean collapsed, int color) {
-        if (collapsed) {
-            drawList.addRectFilled(x + u, y - u, x + 2.0F * u, y, color);
-            drawList.addRectFilled(x + 2.0F * u, y, x + 3.0F * u, y + u, color);
-            drawList.addRectFilled(x + 3.0F * u, y + u, x + 4.0F * u, y + 2.0F * u, color);
-            drawList.addRectFilled(x + 2.0F * u, y + 2.0F * u, x + 3.0F * u, y + 3.0F * u, color);
-            drawList.addRectFilled(x + u, y + 3.0F * u, x + 2.0F * u, y + 4.0F * u, color);
-        } else {
-            drawList.addRectFilled(x, y, x + u, y + u, color);
-            drawList.addRectFilled(x + 4.0F * u, y, x + 5.0F * u, y + u, color);
-            drawList.addRectFilled(x + u, y + u, x + 2.0F * u, y + 2.0F * u, color);
-            drawList.addRectFilled(x + 3.0F * u, y + u, x + 4.0F * u, y + 2.0F * u, color);
-            drawList.addRectFilled(x + 2.0F * u, y + 2.0F * u, x + 3.0F * u, y + 3.0F * u, color);
-        }
+    private static void drawCollapsedChevron(ImDrawList drawList, float x, float y, float unit, int color) {
+        drawList.addRectFilled(x + unit, y - unit, x + 2.0F * unit, y, color);
+        drawList.addRectFilled(x + 2.0F * unit, y, x + 3.0F * unit, y + unit, color);
+        drawList.addRectFilled(x + 3.0F * unit, y + unit, x + 4.0F * unit, y + 2.0F * unit, color);
+        drawList.addRectFilled(x + 2.0F * unit, y + 2.0F * unit, x + 3.0F * unit, y + 3.0F * unit, color);
+        drawList.addRectFilled(x + unit, y + 3.0F * unit, x + 2.0F * unit, y + 4.0F * unit, color);
+    }
+
+    private static void drawExpandedChevron(ImDrawList drawList, float x, float y, float unit, int color) {
+        drawList.addRectFilled(x, y, x + unit, y + unit, color);
+        drawList.addRectFilled(x + 4.0F * unit, y, x + 5.0F * unit, y + unit, color);
+        drawList.addRectFilled(x + unit, y + unit, x + 2.0F * unit, y + 2.0F * unit, color);
+        drawList.addRectFilled(x + 3.0F * unit, y + unit, x + 4.0F * unit, y + 2.0F * unit, color);
+        drawList.addRectFilled(x + 2.0F * unit, y + 2.0F * unit, x + 3.0F * unit, y + 3.0F * unit, color);
     }
 
     private static void drawDraggedCategoryGhost(ImDrawList fg, String label, float mx, float my, float unit) {
@@ -1172,7 +1173,7 @@ final class CustomTabsPanel {
         float gy = my - pillH * 0.5F;
 
         ImGuiSprite.of(TabImGui.SPRITE_TAB_TILE_HOVERED).draw(fg, gx, gy, pillW, pillH);
-        drawImGuiChevron(fg, gx + 5.0F * unit, gy + 7.0F * unit, unit, false,
+        drawExpandedChevron(fg, gx + 5.0F * unit, gy + 7.0F * unit, unit,
                 TabImGui.colorU32(TabImGui.DARK_TEXT, 1.0F));
         ImGuiText text = ImGuiText.of(Component.literal(label).withStyle(ChatFormatting.BOLD))
                 .withColor(TabImGui.DARK_TEXT);

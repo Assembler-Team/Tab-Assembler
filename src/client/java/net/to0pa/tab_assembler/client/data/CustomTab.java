@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 public final class CustomTab {
     public static final ResourceLocation DEFAULT_ICON =
@@ -50,8 +51,8 @@ public final class CustomTab {
     }
 
     private static final Codec<String> CATEGORY_OBJECT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
-            Codec.STRING.fieldOf("category").forGetter(s -> s)
-    ).apply(instance, s -> s));
+            Codec.STRING.fieldOf("category").forGetter(Function.identity())
+    ).apply(instance, Function.identity()));
 
     public static final Codec<Entry> ENTRY_CODEC = Codec.either(ResourceLocation.CODEC, CATEGORY_OBJECT_CODEC)
             .xmap(

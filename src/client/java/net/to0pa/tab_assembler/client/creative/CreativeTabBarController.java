@@ -62,6 +62,8 @@ public final class CreativeTabBarController {
     private static final float PAGE_SLIDE_DURATION_SEC = 0.34F;
     private static final float TAB_SELECT_DURATION_SEC = 0.20F;
 
+    private static final int CURVE_SAMPLES = 256;
+
     // Smooth integrated speed curve for page slides: gentle launch, swift middle glide, long silky settle
     private static final float[] PAGE_SLIDE_SPEED = {
             0.00F, 0.00F,
@@ -76,7 +78,7 @@ public final class CreativeTabBarController {
             0.95F, 0.03F,
             1.00F, 0.00F
     };
-    private static final float[] PAGE_SLIDE_CURVE = buildSpeedCurve(PAGE_SLIDE_SPEED, 256);
+    private static final float[] PAGE_SLIDE_CURVE = buildSpeedCurve(PAGE_SLIDE_SPEED);
 
     // Smooth integrated speed curve for tab selection slides: gentle ease-in, silky ease-out, zero bounce
     private static final float[] TAB_SLIDE_SPEED = {
@@ -91,7 +93,7 @@ public final class CreativeTabBarController {
             0.96F, 0.02F,
             1.00F, 0.00F
     };
-    private static final float[] TAB_SLIDE_CURVE = buildSpeedCurve(TAB_SLIDE_SPEED, 256);
+    private static final float[] TAB_SLIDE_CURVE = buildSpeedCurve(TAB_SLIDE_SPEED);
 
     private static @Nullable CreativeModeTab lastSelectedTab;
     private static @Nullable OpenTransition activeTransition;
@@ -207,7 +209,7 @@ public final class CreativeTabBarController {
 
     public static int pageCount() {
         TabGroupManager manager = TabGroupManager.get();
-        TabGroup openGroup = manager.openGroup();
+        TabGroup openGroup = manager.openGroup().orElse(null);
         if (openGroup == null) {
             int total = manager.groups().size();
             return Math.max(1, (total + GROUPS_PER_PAGE - 1) / GROUPS_PER_PAGE);
@@ -219,7 +221,7 @@ public final class CreativeTabBarController {
     public static int currentPage() {
         TabGroupManager manager = TabGroupManager.get();
         int count = pageCount();
-        int raw = manager.openGroup() == null ? manager.groupPage() : manager.tabPage();
+        int raw = manager.openGroup().isEmpty() ? manager.groupPage() : manager.tabPage();
         return Math.max(0, Math.min(raw, count - 1));
     }
 
@@ -247,7 +249,7 @@ public final class CreativeTabBarController {
 
     private static void switchPage(int direction) {
         TabGroupManager manager = TabGroupManager.get();
-        TabGroup openGroup = manager.openGroup();
+        TabGroup openGroup = manager.openGroup().orElse(null);
         activeTransition = null;
         activeCloseTransition = null;
         activeTabSelect = null;
@@ -281,7 +283,7 @@ public final class CreativeTabBarController {
             List<TabGroup> groups = manager.groups();
             TabGroup activeGroup = (selectedTab == null || TabGroupManager.isSpecialTab(selectedTab))
                     ? null
-                    : manager.findGroupContaining(selectedTab);
+                    : manager.findGroupContaining(selectedTab).orElse(null);
             int page = clampPage(manager.groupPage(), groups.size(), GROUPS_PER_PAGE);
             int start = page * GROUPS_PER_PAGE;
             int end = Math.min(groups.size(), start + GROUPS_PER_PAGE);
@@ -305,13 +307,13 @@ public final class CreativeTabBarController {
 
     public static void renderUnselectedTabs(GuiGraphics graphics, int leftPos, int topPos, int imageWidth, int imageHeight,
                                             CreativeModeTab selectedTab) {
-        renderTabsPass(graphics, leftPos, topPos, imageWidth, imageHeight, selectedTab, false);
+        renderTabsPass(graphics, leftPos, topPos, imageWidth, imageHeight, selectedTab, TabState.UNSELECTED);
     }
 
     public static void renderSelectedAndControls(GuiGraphics graphics, int leftPos, int topPos,
                                                  int imageWidth, int imageHeight, CreativeModeTab selectedTab,
                                                  int mouseX, int mouseY) {
-        renderTabsPass(graphics, leftPos, topPos, imageWidth, imageHeight, selectedTab, true);
+        renderTabsPass(graphics, leftPos, topPos, imageWidth, imageHeight, selectedTab, TabState.SELECTED);
         renderEditButton(graphics, leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
         //? if fabric {
         renderFabricPageButtons(graphics, leftPos, topPos, mouseX, mouseY);
@@ -355,7 +357,7 @@ public final class CreativeTabBarController {
         //?}
 
         TabGroupManager manager = TabGroupManager.get();
-        TabGroup openGroup = manager.openGroup();
+        TabGroup openGroup = manager.openGroup().orElse(null);
         if (openGroup == null) {
             List<TabGroup> groups = manager.groups();
             int page = clampPage(manager.groupPage(), groups.size(), GROUPS_PER_PAGE);
@@ -435,7 +437,7 @@ public final class CreativeTabBarController {
         //?}
 
         TabGroupManager manager = TabGroupManager.get();
-        TabGroup openGroup = manager.openGroup();
+        TabGroup openGroup = manager.openGroup().orElse(null);
         if (openGroup == null) {
             List<TabGroup> groups = manager.groups();
             int page = clampPage(manager.groupPage(), groups.size(), GROUPS_PER_PAGE);
@@ -452,7 +454,7 @@ public final class CreativeTabBarController {
                     if (manager.animationsEnabled()) {
                         TabGroup activeGroup = (lastSelectedTab == null || TabGroupManager.isSpecialTab(lastSelectedTab))
                                 ? null
-                                : manager.findGroupContaining(lastSelectedTab);
+                                : manager.findGroupContaining(lastSelectedTab).orElse(null);
                         boolean wasSelected = activeGroup != null && activeGroup.id().equals(clicked.id());
                         int childCount = Math.min(TABS_PER_GROUP_PAGE, manager.visibleTabsInGroup(clicked).size());
                         boolean fromBottom = slot >= TOP_SLOTS;
@@ -476,10 +478,7 @@ public final class CreativeTabBarController {
                         activeTransition = null;
                     }
                     manager.openGroup(clicked);
-                    CreativeModeTab preferred = manager.preferredTabForGroup(clicked);
-                    if (preferred != null) {
-                        selectTabAction.accept(preferred);
-                    }
+                    manager.preferredTabForGroup(clicked).ifPresent(selectTabAction);
                     return true;
                 }
             }
@@ -602,25 +601,40 @@ public final class CreativeTabBarController {
         }
         int fx = leftPos + FABRIC_BTN_X_OFFSET;
         int fy = topPos + FABRIC_BTN_Y_OFFSET;
-        drawFabricPageButton(graphics, fx, fy, false, canPrevPage(),
-                inRect(mouseX, mouseY, fx, fy, FABRIC_BTN_W, FABRIC_BTN_H));
-        drawFabricPageButton(graphics, fx + FABRIC_BTN_W, fy, true, canNextPage(),
-                inRect(mouseX, mouseY, fx + FABRIC_BTN_W, fy, FABRIC_BTN_W, FABRIC_BTN_H));
+        drawFabricPageButton(graphics, fx, fy, FabricPageButton.PREVIOUS, mouseX, mouseY);
+        drawFabricPageButton(graphics, fx + FABRIC_BTN_W, fy, FabricPageButton.NEXT, mouseX, mouseY);
     }
 
-    private static void drawFabricPageButton(GuiGraphics graphics, int x, int y, boolean isNext,
-                                             boolean active, boolean hovered) {
-        int u = (active && hovered ? 20 : 0) + (isNext ? 10 : 0);
+    private enum FabricPageButton {
+        PREVIOUS(0),
+        NEXT(10);
+
+        private final int textureU;
+
+        FabricPageButton(int textureU) {
+            this.textureU = textureU;
+        }
+
+        boolean isActive() {
+            return this == NEXT ? canNextPage() : canPrevPage();
+        }
+    }
+
+    private static void drawFabricPageButton(GuiGraphics graphics, int x, int y, FabricPageButton button,
+                                             int mouseX, int mouseY) {
+        boolean active = button.isActive();
+        boolean hovered = inRect(mouseX, mouseY, x, y, FABRIC_BTN_W, FABRIC_BTN_H);
+        int u = (active && hovered ? 20 : 0) + button.textureU;
         int v = active ? 0 : 12;
         GuiCompat.blitRegion(graphics, TEX_FABRIC_BUTTONS, x, y, u, v, FABRIC_BTN_W, FABRIC_BTN_H, 256, 256);
     }
     //?}
 
     private static void renderTabsPass(GuiGraphics graphics, int leftPos, int topPos, int imageWidth, int imageHeight,
-                                       CreativeModeTab selectedTab, boolean selectedPass) {
+                                       CreativeModeTab selectedTab, TabState pass) {
         lastSelectedTab = selectedTab;
         TabGroupManager manager = TabGroupManager.get();
-        TabGroup openGroup = manager.openGroup();
+        TabGroup openGroup = manager.openGroup().orElse(null);
 
         // Check active horizontal page-slide transition
         PageTransition pageTrans = activePageTransition;
@@ -634,7 +648,7 @@ public final class CreativeTabBarController {
         }
         if (pageTrans != null) {
             List<PageSlot> incoming = snapshotCurrentPageSlots(manager, openGroup, selectedTab);
-            renderPageAnimation(graphics, leftPos, topPos, imageHeight, openGroup, pageTrans, incoming, selectedPass);
+            renderPageAnimation(graphics, leftPos, topPos, imageHeight, openGroup, pageTrans, incoming, pass);
             return;
         }
 
@@ -654,9 +668,9 @@ public final class CreativeTabBarController {
 
             TabGroup activeGroup = TabGroupManager.isSpecialTab(selectedTab)
                     ? null
-                    : manager.findGroupContaining(selectedTab);
+                    : manager.findGroupContaining(selectedTab).orElse(null);
             TabGroup prevGroup = (tabSelect != null && tabSelect.fromTab() != null && !TabGroupManager.isSpecialTab(tabSelect.fromTab()))
-                    ? manager.findGroupContaining(tabSelect.fromTab())
+                    ? manager.findGroupContaining(tabSelect.fromTab()).orElse(null)
                     : null;
 
             CloseTransition close = activeCloseTransition;
@@ -666,7 +680,7 @@ public final class CreativeTabBarController {
             }
             if (close != null) {
                 renderClosingAnimation(graphics, leftPos, topPos, imageWidth, imageHeight,
-                        close, groups, start, end, activeGroup, selectedPass);
+                        close, groups, start, end, activeGroup, pass);
                 return;
             }
 
@@ -677,17 +691,18 @@ public final class CreativeTabBarController {
                 boolean isDeselecting = tabSelect != null && !isSelected && prevGroup != null
                         && prevGroup.id().equals(group.id());
                 if (isDeselecting) {
-                    drawAnimatedGroupTab(graphics, slot, leftPos, topPos, imageWidth, imageHeight,
-                            group, tabSelect.progress(), false, selectedPass);
+                    if (pass == TabState.UNSELECTED) {
+                        drawGroupTab(graphics, slot, leftPos, topPos, imageHeight, group, TabState.UNSELECTED);
+                    }
                     continue;
                 }
-                if (isSelected != selectedPass) {
+                if (TabState.of(isSelected) != pass) {
                     continue;
                 }
-                drawGroupTab(graphics, slot, leftPos, topPos, imageHeight, group, isSelected);
+                drawGroupTab(graphics, slot, leftPos, topPos, imageHeight, group, pass);
             }
             if (tabSelect != null) {
-                renderAnimatingSpecialTabs(graphics, leftPos, topPos, imageWidth, imageHeight, tabSelect, selectedPass);
+                renderAnimatingSpecialTabs(graphics, leftPos, topPos, imageWidth, imageHeight, tabSelect, pass);
             }
             return;
         }
@@ -709,11 +724,11 @@ public final class CreativeTabBarController {
 
         if (transition != null) {
             renderOpeningAnimation(graphics, leftPos, topPos, imageWidth, imageHeight,
-                    transition, tabs, start, end, selectedTab, selectedPass);
+                    transition, tabs, start, end, selectedTab, pass);
             return;
         }
 
-        if (!selectedPass) {
+        if (pass == TabState.UNSELECTED) {
             drawBackTab(graphics, leftPos, topPos, openGroup);
         }
 
@@ -724,29 +739,28 @@ public final class CreativeTabBarController {
             boolean isSelecting = tabSelect != null && tab == tabSelect.toTab() && isSelected;
             boolean isDeselecting = tabSelect != null && tab == tabSelect.fromTab() && !isSelected;
             if (isSelecting || isDeselecting) {
-                boolean isTop = slot < TOP_SLOTS;
                 int col = slot % TOP_SLOTS;
                 int x = slotX(slot, leftPos);
                 int y = slotY(slot, topPos, imageHeight);
-                drawAnimatedVanillaTab(graphics, isTop, col, x, y, leftPos, topPos, imageWidth, imageHeight,
-                        tab.getIconItem(), tabSelect.progress(), isSelecting, selectedPass);
+                drawAnimatedVanillaTab(graphics, slotRow(slot), col, x, y, leftPos, topPos, imageWidth, imageHeight,
+                        tab.getIconItem(), tabSelect.progress(), TabState.of(isSelecting), pass);
                 continue;
             }
-            if (isSelected != selectedPass) {
+            if (TabState.of(isSelected) != pass) {
                 continue;
             }
-            drawVanillaChildTab(graphics, slot, leftPos, topPos, imageHeight, tab, isSelected);
+            drawVanillaChildTab(graphics, slot, leftPos, topPos, imageHeight, tab, pass);
         }
 
         if (tabSelect != null) {
-            renderAnimatingSpecialTabs(graphics, leftPos, topPos, imageWidth, imageHeight, tabSelect, selectedPass);
+            renderAnimatingSpecialTabs(graphics, leftPos, topPos, imageWidth, imageHeight, tabSelect, pass);
         }
     }
 
     private static void renderPageAnimation(GuiGraphics graphics, int leftPos, int topPos, int imageHeight,
                                             @Nullable TabGroup openGroup, PageTransition transition,
-                                            List<PageSlot> incoming, boolean selectedPass) {
-        if (transition.inGroup() && openGroup != null && !selectedPass) {
+                                            List<PageSlot> incoming, TabState pass) {
+        if (transition.inGroup() && openGroup != null && pass == TabState.UNSELECTED) {
             drawBackTab(graphics, leftPos, topPos, openGroup);
         }
 
@@ -760,45 +774,44 @@ public final class CreativeTabBarController {
 
         int topClipLeft = transition.inGroup() ? slotX(1, leftPos) : leftPos;
         int clipRight = leftPos + TOP_SLOTS * TAB_SPACING;
-        int bottomClipLeft = leftPos;
 
         // Top row outgoing & incoming
         graphics.enableScissor(topClipLeft, topPos - 36, clipRight, topPos + 4);
-        drawPageRow(graphics, transition.outgoing(), true, topOutOffsetX, leftPos, topPos, imageHeight, selectedPass);
-        drawPageRow(graphics, incoming, true, topInOffsetX, leftPos, topPos, imageHeight, selectedPass);
+        drawPageRow(graphics, transition.outgoing(), CreativeModeTab.Row.TOP, topOutOffsetX, leftPos, topPos, imageHeight, pass);
+        drawPageRow(graphics, incoming, CreativeModeTab.Row.TOP, topInOffsetX, leftPos, topPos, imageHeight, pass);
         graphics.disableScissor();
 
         // Bottom row outgoing & incoming
-        graphics.enableScissor(bottomClipLeft, topPos + imageHeight - 4, clipRight, topPos + imageHeight + 36);
-        drawPageRow(graphics, transition.outgoing(), false, bottomOutOffsetX, leftPos, topPos, imageHeight, selectedPass);
-        drawPageRow(graphics, incoming, false, bottomInOffsetX, leftPos, topPos, imageHeight, selectedPass);
+        graphics.enableScissor(leftPos, topPos + imageHeight - 4, clipRight, topPos + imageHeight + 36);
+        drawPageRow(graphics, transition.outgoing(), CreativeModeTab.Row.BOTTOM, bottomOutOffsetX, leftPos, topPos, imageHeight, pass);
+        drawPageRow(graphics, incoming, CreativeModeTab.Row.BOTTOM, bottomInOffsetX, leftPos, topPos, imageHeight, pass);
         graphics.disableScissor();
     }
 
-    private static void drawPageRow(GuiGraphics graphics, List<PageSlot> slots, boolean topRow, int offsetX,
-                                    int leftPos, int topPos, int imageHeight, boolean selectedPass) {
-        for (PageSlot ps : slots) {
-            boolean isTop = ps.slot() < TOP_SLOTS;
-            if (isTop != topRow || ps.selected() != selectedPass) {
+    private static void drawPageRow(GuiGraphics graphics, List<PageSlot> slots, CreativeModeTab.Row row, int offsetX,
+                                    int leftPos, int topPos, int imageHeight, TabState pass) {
+        for (PageSlot pageSlot : slots) {
+            boolean isTop = pageSlot.slot() < TOP_SLOTS;
+            if (slotRow(pageSlot.slot()) != row || TabState.of(pageSlot.selected()) != pass) {
                 continue;
             }
-            int x = slotX(ps.slot(), leftPos) + offsetX;
-            int y = slotY(ps.slot(), topPos, imageHeight);
+            int x = slotX(pageSlot.slot(), leftPos) + offsetX;
+            int y = slotY(pageSlot.slot(), topPos, imageHeight);
             int iconY = isTop ? (y + 8) : (y + 6);
-            if (ps.isGroup()) {
-                blitGroupTabBackground(graphics, isTop, ps.selected(), ps.slot() % TOP_SLOTS, x, y,
-                        TabGroup.clampedTabColor(ps.color()), 1.0F);
+            if (pageSlot.isGroup()) {
+                blitGroupTabBackground(graphics, row, pass, pageSlot.slot() % TOP_SLOTS, x, y,
+                        TabGroup.clampedTabColor(pageSlot.color()), 1.0F);
             } else {
-                GuiCompat.blitVanillaTab(graphics, isTop, ps.selected(), ps.slot() % TOP_SLOTS, x, y);
+                GuiCompat.blitVanillaTab(graphics, row, pass, pageSlot.slot() % TOP_SLOTS, x, y);
             }
-            GuiCompat.renderItem(graphics, ps.icon(), x + 5, iconY);
+            GuiCompat.renderItem(graphics, pageSlot.icon(), x + 5, iconY);
         }
     }
 
     private static void renderOpeningAnimation(GuiGraphics graphics, int leftPos, int topPos,
                                                int imageWidth, int imageHeight, OpenTransition transition,
                                                List<CreativeModeTab> tabs, int start, int end,
-                                               CreativeModeTab selectedTab, boolean selectedPass) {
+                                               CreativeModeTab selectedTab, TabState pass) {
         float elapsed = transition.elapsedSec();
         float t = transition.backProgress();
         int clampedColor = TabGroup.clampedTabColor(transition.color());
@@ -808,18 +821,18 @@ public final class CreativeTabBarController {
         for (int i = start; i < end; i++) {
             CreativeModeTab tab = tabs.get(i);
             boolean isSelected = tab == selectedTab;
-            if (isSelected != selectedPass) {
+            if (TabState.of(isSelected) != pass) {
                 continue;
             }
-            int k = i - start;
-            float tabElapsed = elapsed - (childBaseDelay + k * CHILD_STAGGER_SEC);
+            int childIdx = i - start;
+            float tabElapsed = elapsed - (childBaseDelay + childIdx * CHILD_STAGGER_SEC);
             if (tabElapsed <= 0.0F) {
                 continue;
             }
             float raw = Math.min(1.0F, tabElapsed / CHILD_POP_DURATION_SEC);
             float popCurve = easeOutBack(raw, 1.15F);
             float smooth = easeOutCubic(raw);
-            int slot = 1 + k;
+            int slot = 1 + childIdx;
             boolean isTop = slot < TOP_SLOTS;
             int col = slot % TOP_SLOTS;
             int drawX = slotX(slot, leftPos) + Math.round((1.0F - smooth) * -5.0F);
@@ -831,13 +844,13 @@ public final class CreativeTabBarController {
             if (isTop) {
                 int drawY = Math.round(topPos - 28.0F * popCurve);
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                GuiCompat.blitVanillaTab(graphics, true, isSelected, col, drawX, drawY);
+                GuiCompat.blitVanillaTab(graphics, CreativeModeTab.Row.TOP, TabState.of(isSelected), col, drawX, drawY);
                 GuiCompat.renderItemScaled(graphics, tab.getIconItem(), drawX + 5, drawY + 8, iconScale);
                 graphics.disableScissor();
             } else {
                 int drawY = Math.round((topPos + imageHeight - 32.0F) + 28.0F * popCurve);
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - seam, leftPos + imageWidth + 10, topPos + imageHeight + 36);
-                GuiCompat.blitVanillaTab(graphics, false, isSelected, col, drawX, drawY);
+                GuiCompat.blitVanillaTab(graphics, CreativeModeTab.Row.BOTTOM, TabState.of(isSelected), col, drawX, drawY);
                 GuiCompat.renderItemScaled(graphics, tab.getIconItem(), drawX + 5, drawY + 6, iconScale);
                 graphics.disableScissor();
             }
@@ -854,8 +867,8 @@ public final class CreativeTabBarController {
             boolean fadingFromSelected = transition.wasSelected() && t < 0.35F;
             int col = t < 0.5F ? (transition.sourceSlot() % TOP_SLOTS) : 0;
 
-            if (!selectedPass) {
-                blitGroupTabBackground(graphics, true, false, col, x, y, clampedColor, 1.0F);
+            if (pass == TabState.UNSELECTED) {
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, col, x, y, clampedColor, 1.0F);
                 if (!fadingFromSelected) {
                     if (t < 0.45F) {
                         float iconScale = 1.0F - easeInCubic(t / 0.45F);
@@ -868,7 +881,7 @@ public final class CreativeTabBarController {
             } else if (fadingFromSelected) {
                 float selAlpha = 1.0F - easeInOutCubic(t / 0.35F);
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + 4);
-                blitGroupTabBackground(graphics, true, true, col, x, y, clampedColor, selAlpha);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.SELECTED, col, x, y, clampedColor, selAlpha);
                 float iconScale = 1.0F - easeInCubic(t / 0.45F);
                 GuiCompat.renderItemScaled(graphics, transition.icon(), x + 5, y + 8, iconScale);
                 graphics.disableScissor();
@@ -877,24 +890,24 @@ public final class CreativeTabBarController {
             float split = 0.45F;
             if (t < split) {
                 boolean drawInSelectedPass = transition.wasSelected();
-                if (selectedPass != drawInSelectedPass) {
+                if (TabState.of(drawInSelectedPass) != pass) {
                     return;
                 }
                 float phaseT = t / split;
-                float p = easeInCubic(phaseT);
+                float eased = easeInCubic(phaseT);
                 int x = slotX(transition.sourceSlot(), leftPos);
-                int y = Math.round((topPos + imageHeight - 4.0F) - 28.0F * p);
+                int y = Math.round((topPos + imageHeight - 4.0F) - 28.0F * eased);
                 float iconScale = 1.0F - easeInQuad(phaseT);
                 int seam = drawInSelectedPass
                         ? Math.round(4.0F * (1.0F - easeInOutCubic(Math.min(1.0F, phaseT / 0.45F))))
-                        : Math.round(4.0F * (1.0F - p));
+                        : Math.round(4.0F * (1.0F - eased));
                 int col = transition.sourceSlot() % TOP_SLOTS;
 
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - seam, leftPos + imageWidth + 10, topPos + imageHeight + 36);
-                blitGroupTabBackground(graphics, false, drawInSelectedPass, col, x, y, clampedColor, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.BOTTOM, TabState.of(drawInSelectedPass), col, x, y, clampedColor, 1.0F);
                 GuiCompat.renderItemScaled(graphics, transition.icon(), x + 5, y + 6, iconScale);
                 graphics.disableScissor();
-            } else if (!selectedPass) {
+            } else if (pass == TabState.UNSELECTED) {
                 float raw = (t - split) / (1.0F - split);
                 float popCurve = easeOutBack(raw, 1.25F);
                 float fade = easeOutCubic(raw);
@@ -903,7 +916,7 @@ public final class CreativeTabBarController {
                 int seam = Math.round(4.0F * fade);
 
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                blitGroupTabBackground(graphics, true, false, 0, x, y, clampedColor, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, 0, x, y, clampedColor, 1.0F);
                 GuiCompat.blitTextureAlpha(graphics, TEX_BACK_ARROW, x + 5, y + 8, 16, 16, fade);
                 graphics.disableScissor();
             }
@@ -913,7 +926,7 @@ public final class CreativeTabBarController {
     private static void renderClosingAnimation(GuiGraphics graphics, int leftPos, int topPos,
                                                int imageWidth, int imageHeight, CloseTransition transition,
                                                List<TabGroup> groups, int start, int end,
-                                               @Nullable TabGroup activeGroup, boolean selectedPass) {
+                                               @Nullable TabGroup activeGroup, TabState pass) {
         float elapsed = transition.elapsedSec();
         float t = transition.backProgress();
         int clampedColor = TabGroup.clampedTabColor(transition.color());
@@ -922,8 +935,8 @@ public final class CreativeTabBarController {
         List<ClosingTab> closingTabs = transition.closingTabs();
         int closingCount = closingTabs.size();
         for (int idx = 0; idx < closingCount; idx++) {
-            ClosingTab ct = closingTabs.get(idx);
-            if (ct.selected() != selectedPass) {
+            ClosingTab closingTab = closingTabs.get(idx);
+            if (TabState.of(closingTab.selected()) != pass) {
                 continue;
             }
             int reverseOrder = closingCount - 1 - idx;
@@ -933,27 +946,27 @@ public final class CreativeTabBarController {
                 continue;
             }
             float raw = Math.max(0.0F, tabElapsed / CLOSE_TAB_DURATION_SEC);
-            float p = easeInCubic(raw);
-            int slot = ct.slot();
+            float eased = easeInCubic(raw);
+            int slot = closingTab.slot();
             boolean isTop = slot < TOP_SLOTS;
             int col = slot % TOP_SLOTS;
-            int drawX = slotX(slot, leftPos) + Math.round(p * -4.0F);
-            float iconScale = 1.0F - 0.25F * p;
-            int seam = ct.selected()
+            int drawX = slotX(slot, leftPos) + Math.round(eased * -4.0F);
+            float iconScale = 1.0F - 0.25F * eased;
+            int seam = closingTab.selected()
                     ? Math.round(4.0F * (1.0F - easeInOutCubic(Math.min(1.0F, raw / 0.40F))))
-                    : Math.round(4.0F * (1.0F - p));
+                    : Math.round(4.0F * (1.0F - eased));
 
             if (isTop) {
-                int drawY = Math.round((topPos - 28.0F) + 28.0F * p);
+                int drawY = Math.round((topPos - 28.0F) + 28.0F * eased);
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                GuiCompat.blitVanillaTab(graphics, true, ct.selected(), col, drawX, drawY);
-                GuiCompat.renderItemScaled(graphics, ct.icon(), drawX + 5, drawY + 8, iconScale);
+                GuiCompat.blitVanillaTab(graphics, CreativeModeTab.Row.TOP, TabState.of(closingTab.selected()), col, drawX, drawY);
+                GuiCompat.renderItemScaled(graphics, closingTab.icon(), drawX + 5, drawY + 8, iconScale);
                 graphics.disableScissor();
             } else {
-                int drawY = Math.round((topPos + imageHeight - 4.0F) - 28.0F * p);
+                int drawY = Math.round((topPos + imageHeight - 4.0F) - 28.0F * eased);
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - seam, leftPos + imageWidth + 10, topPos + imageHeight + 36);
-                GuiCompat.blitVanillaTab(graphics, false, ct.selected(), col, drawX, drawY);
-                GuiCompat.renderItemScaled(graphics, ct.icon(), drawX + 5, drawY + 6, iconScale);
+                GuiCompat.blitVanillaTab(graphics, CreativeModeTab.Row.BOTTOM, TabState.of(closingTab.selected()), col, drawX, drawY);
+                GuiCompat.renderItemScaled(graphics, closingTab.icon(), drawX + 5, drawY + 6, iconScale);
                 graphics.disableScissor();
             }
         }
@@ -970,7 +983,7 @@ public final class CreativeTabBarController {
             order++;
             TabGroup group = groups.get(i);
             boolean isSelected = activeGroup != null && activeGroup.id().equals(group.id());
-            if (isSelected != selectedPass || tabElapsed <= 0.0F) {
+            if (TabState.of(isSelected) != pass || tabElapsed <= 0.0F) {
                 continue;
             }
             float raw = Math.min(1.0F, tabElapsed / CHILD_POP_DURATION_SEC);
@@ -987,13 +1000,13 @@ public final class CreativeTabBarController {
             if (isTop) {
                 int drawY = Math.round(topPos - 28.0F * popCurve);
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                blitGroupTabBackground(graphics, true, isSelected, slot % TOP_SLOTS, drawX, drawY, color, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.of(isSelected), slot % TOP_SLOTS, drawX, drawY, color, 1.0F);
                 GuiCompat.renderItemScaled(graphics, group.iconStack(), drawX + 5, drawY + 8, iconScale);
                 graphics.disableScissor();
             } else {
                 int drawY = Math.round((topPos + imageHeight - 32.0F) + 28.0F * popCurve);
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - seam, leftPos + imageWidth + 10, topPos + imageHeight + 36);
-                blitGroupTabBackground(graphics, false, isSelected, slot % TOP_SLOTS, drawX, drawY, color, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.BOTTOM, TabState.of(isSelected), slot % TOP_SLOTS, drawX, drawY, color, 1.0F);
                 GuiCompat.renderItemScaled(graphics, group.iconStack(), drawX + 5, drawY + 6, iconScale);
                 graphics.disableScissor();
             }
@@ -1002,14 +1015,14 @@ public final class CreativeTabBarController {
         // 3. Returning back tab -> group tab morphing & smoothly blending into selected state if active
         boolean willBeSelected = activeGroup != null && activeGroup.id().equals(transition.groupId());
         if (transition.targetSlot() < 0) {
-            if (!selectedPass) {
-                float p = easeInCubic(t);
+            if (pass == TabState.UNSELECTED) {
+                float eased = easeInCubic(t);
                 int x = slotX(0, leftPos);
-                int y = Math.round((topPos - 28.0F) + 28.0F * p);
+                int y = Math.round((topPos - 28.0F) + 28.0F * eased);
                 float arrowAlpha = 1.0F - easeInQuad(t);
-                int seam = Math.round(4.0F * (1.0F - p));
+                int seam = Math.round(4.0F * (1.0F - eased));
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                blitGroupTabBackground(graphics, true, false, 0, x, y, clampedColor, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, 0, x, y, clampedColor, 1.0F);
                 GuiCompat.blitTextureAlpha(graphics, TEX_BACK_ARROW, x + 5, y + 8, 16, 16, arrowAlpha);
                 graphics.disableScissor();
             }
@@ -1023,8 +1036,8 @@ public final class CreativeTabBarController {
             boolean blendingToSelected = willBeSelected && t > 0.55F;
             int col = t < 0.5F ? 0 : (transition.targetSlot() % TOP_SLOTS);
 
-            if (!selectedPass) {
-                blitGroupTabBackground(graphics, true, false, col, x, y, clampedColor, 1.0F);
+            if (pass == TabState.UNSELECTED) {
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, col, x, y, clampedColor, 1.0F);
                 if (!blendingToSelected) {
                     if (t < 0.45F) {
                         float arrowAlpha = 1.0F - easeInCubic(t / 0.45F);
@@ -1037,7 +1050,7 @@ public final class CreativeTabBarController {
             } else if (blendingToSelected) {
                 float selAlpha = easeInOutCubic((t - 0.55F) / 0.45F);
                 graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + 4);
-                blitGroupTabBackground(graphics, true, true, col, x, y, clampedColor, selAlpha);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.SELECTED, col, x, y, clampedColor, selAlpha);
                 float iconScale = easeOutCubic((t - 0.45F) / 0.55F);
                 GuiCompat.renderItemScaled(graphics, transition.icon(), x + 5, y + 8, iconScale);
                 graphics.disableScissor();
@@ -1045,19 +1058,19 @@ public final class CreativeTabBarController {
         } else {
             float split = 0.45F;
             if (t < split) {
-                if (!selectedPass) {
-                    float p = easeInCubic(t / split);
+                if (pass == TabState.UNSELECTED) {
+                    float eased = easeInCubic(t / split);
                     int x = slotX(0, leftPos);
-                    int y = Math.round((topPos - 28.0F) + 28.0F * p);
+                    int y = Math.round((topPos - 28.0F) + 28.0F * eased);
                     float arrowAlpha = 1.0F - easeInQuad(t / split);
-                    int seam = Math.round(4.0F * (1.0F - p));
+                    int seam = Math.round(4.0F * (1.0F - eased));
 
                     graphics.enableScissor(leftPos - 10, topPos - 36, leftPos + imageWidth + 10, topPos + seam);
-                    blitGroupTabBackground(graphics, true, false, 0, x, y, clampedColor, 1.0F);
+                    blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, 0, x, y, clampedColor, 1.0F);
                     GuiCompat.blitTextureAlpha(graphics, TEX_BACK_ARROW, x + 5, y + 8, 16, 16, arrowAlpha);
                     graphics.disableScissor();
                 }
-            } else if (selectedPass == willBeSelected) {
+            } else if (TabState.of(willBeSelected) == pass) {
                 float raw = (t - split) / (1.0F - split);
                 float popCurve = easeOutBack(raw, 1.25F);
                 float smooth = easeOutCubic(raw);
@@ -1070,31 +1083,35 @@ public final class CreativeTabBarController {
                 int col = transition.targetSlot() % TOP_SLOTS;
 
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - seam, leftPos + imageWidth + 10, topPos + imageHeight + 36);
-                blitGroupTabBackground(graphics, false, willBeSelected, col, x, y, clampedColor, 1.0F);
+                blitGroupTabBackground(graphics, CreativeModeTab.Row.BOTTOM, TabState.of(willBeSelected), col, x, y, clampedColor, 1.0F);
                 GuiCompat.renderItemScaled(graphics, transition.icon(), x + 5, y + 6, iconScale);
                 graphics.disableScissor();
             }
         }
     }
 
-    private static void blitGroupTabBackground(GuiGraphics graphics, boolean isTop, boolean isSelected,
+    private static ResourceLocation groupTabTexture(CreativeModeTab.Row row, TabState state) {
+        if (row == CreativeModeTab.Row.TOP) {
+            return state.isSelected() ? TEX_GROUP_TOP_SELECTED : TEX_GROUP_TOP_UNSELECTED;
+        }
+        return state.isSelected() ? TEX_GROUP_BOTTOM_SELECTED : TEX_GROUP_BOTTOM_UNSELECTED;
+    }
+
+    private static void blitGroupTabBackground(GuiGraphics graphics, CreativeModeTab.Row row, TabState state,
                                                int column, int x, int y, int clampedColor, float alpha) {
         if (TabGroupManager.get().soberTabsEnabled()) {
-            GuiCompat.blitVanillaTabTintedAlpha(graphics, isTop, isSelected, column, x, y, clampedColor, alpha);
+            GuiCompat.blitVanillaTabTintedAlpha(graphics, row, state, column, x, y, clampedColor, alpha);
             return;
         }
-        ResourceLocation tex = isTop
-                ? (isSelected ? TEX_GROUP_TOP_SELECTED : TEX_GROUP_TOP_UNSELECTED)
-                : (isSelected ? TEX_GROUP_BOTTOM_SELECTED : TEX_GROUP_BOTTOM_UNSELECTED);
-        GuiCompat.blitTintedTextureAlpha(graphics, tex, x, y, TAB_WIDTH, TAB_HEIGHT, clampedColor, alpha);
+        GuiCompat.blitTintedTextureAlpha(graphics, groupTabTexture(row, state), x, y, TAB_WIDTH, TAB_HEIGHT, clampedColor, alpha);
     }
 
     private static void drawGroupTab(GuiGraphics graphics, int slot, int leftPos, int topPos, int imageHeight,
-                                     TabGroup group, boolean isSelected) {
+                                     TabGroup group, TabState state) {
         boolean isTop = slot < TOP_SLOTS;
         int x = slotX(slot, leftPos);
         int y = slotY(slot, topPos, imageHeight);
-        blitGroupTabBackground(graphics, isTop, isSelected, slot % TOP_SLOTS, x, y,
+        blitGroupTabBackground(graphics, slotRow(slot), state, slot % TOP_SLOTS, x, y,
                 TabGroup.clampedTabColor(group.color()), 1.0F);
         int iconY = isTop ? (y + 8) : (y + 6);
         GuiCompat.renderItem(graphics, group.iconStack(), x + 5, iconY);
@@ -1103,40 +1120,40 @@ public final class CreativeTabBarController {
     private static void drawBackTab(GuiGraphics graphics, int leftPos, int topPos, TabGroup openGroup) {
         int x = slotX(0, leftPos);
         int y = topPos - 28;
-        blitGroupTabBackground(graphics, true, false, 0, x, y,
+        blitGroupTabBackground(graphics, CreativeModeTab.Row.TOP, TabState.UNSELECTED, 0, x, y,
                 TabGroup.clampedTabColor(openGroup.color()), 1.0F);
         GuiCompat.blitTexture(graphics, TEX_BACK_ARROW, x + 5, y + 8, 16, 16);
     }
 
     private static void drawVanillaChildTab(GuiGraphics graphics, int slot, int leftPos, int topPos, int imageHeight,
-                                            CreativeModeTab tab, boolean isSelected) {
+                                            CreativeModeTab tab, TabState state) {
         boolean isTop = slot < TOP_SLOTS;
         int col = slot % TOP_SLOTS;
         int x = slotX(slot, leftPos);
         int y = slotY(slot, topPos, imageHeight);
-        GuiCompat.blitVanillaTab(graphics, isTop, isSelected, col, x, y);
+        GuiCompat.blitVanillaTab(graphics, slotRow(slot), state, col, x, y);
         int iconY = isTop ? (y + 8) : (y + 6);
         GuiCompat.renderItem(graphics, tab.getIconItem(), x + 5, iconY);
     }
 
     private static void renderAnimatingSpecialTabs(GuiGraphics graphics, int leftPos, int topPos,
                                                    int imageWidth, int imageHeight,
-                                                   TabSelectTransition transition, boolean selectedPass) {
+                                                   TabSelectTransition transition, TabState pass) {
         CreativeModeTab from = transition.fromTab();
         if (from != null && TabGroupManager.isSpecialTab(from)) {
             drawAnimatingSpecialTab(graphics, from, leftPos, topPos, imageWidth, imageHeight,
-                    transition.progress(), false, selectedPass);
+                    transition.progress(), TabState.UNSELECTED, pass);
         }
         CreativeModeTab to = transition.toTab();
         if (TabGroupManager.isSpecialTab(to)) {
             drawAnimatingSpecialTab(graphics, to, leftPos, topPos, imageWidth, imageHeight,
-                    transition.progress(), true, selectedPass);
+                    transition.progress(), TabState.SELECTED, pass);
         }
     }
 
     private static void drawAnimatingSpecialTab(GuiGraphics graphics, CreativeModeTab tab, int leftPos, int topPos,
                                                 int imageWidth, int imageHeight, float progress,
-                                                boolean becomingSelected, boolean selectedPass) {
+                                                TabState targetState, TabState pass) {
         boolean isTop = tab.row() == CreativeModeTab.Row.TOP;
         int col = tab.column();
         int relX = tab.isAlignedRight()
@@ -1144,31 +1161,32 @@ public final class CreativeTabBarController {
                 : (TAB_SPACING * col);
         int x = leftPos + relX;
         int y = isTop ? (topPos - 28) : (topPos + imageHeight - 4);
-        drawAnimatedVanillaTab(graphics, isTop, col, x, y, leftPos, topPos, imageWidth, imageHeight,
-                tab.getIconItem(), progress, becomingSelected, selectedPass);
+        drawAnimatedVanillaTab(graphics, tab.row(), col, x, y, leftPos, topPos, imageWidth, imageHeight,
+                tab.getIconItem(), progress, targetState, pass);
     }
 
-    private static void drawAnimatedVanillaTab(GuiGraphics graphics, boolean isTop, int col, int x, int baseY,
+    private static void drawAnimatedVanillaTab(GuiGraphics graphics, CreativeModeTab.Row row, int col, int x, int baseY,
                                                int leftPos, int topPos, int imageWidth, int imageHeight,
-                                               ItemStack icon, float progress, boolean becomingSelected,
-                                               boolean selectedPass) {
-        if (becomingSelected != selectedPass) {
+                                               ItemStack icon, float progress, TabState targetState,
+                                               TabState pass) {
+        if (targetState != pass) {
             return;
         }
+        boolean isTop = row == CreativeModeTab.Row.TOP;
         float t = sampleCurve(TAB_SLIDE_CURVE, progress);
         // Vanilla top_unselected opaqueY=[2..31] (2px below selected), bottom_unselected opaqueY=[0..27] (4px above selected)
         int maxSlide = isTop ? 2 : 4;
         int remaining = Math.round((1.0F - t) * maxSlide);
         int iconY = isTop ? (baseY + 8) : (baseY + 6);
 
-        if (becomingSelected) {
+        if (targetState.isSelected()) {
             // 1. Connecting seam into the panel border appears immediately on click and stays fixed
             if (isTop) {
                 graphics.enableScissor(leftPos - 10, topPos, leftPos + imageWidth + 10, topPos + 4);
             } else {
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight - 4, leftPos + imageWidth + 10, topPos + imageHeight);
             }
-            GuiCompat.blitVanillaTab(graphics, isTop, true, col, x, baseY);
+            GuiCompat.blitVanillaTab(graphics, row, TabState.SELECTED, col, x, baseY);
             graphics.disableScissor();
 
             // 2. Outer whiter tab body slides smoothly out to full selected height with no fade
@@ -1178,7 +1196,7 @@ public final class CreativeTabBarController {
             } else {
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight, leftPos + imageWidth + 10, topPos + imageHeight + 36);
             }
-            GuiCompat.blitVanillaTab(graphics, isTop, true, col, x, selY);
+            GuiCompat.blitVanillaTab(graphics, row, TabState.SELECTED, col, x, selY);
             graphics.disableScissor();
         } else {
             // Deselecting tab switches to gray immediately and slides smoothly back in behind the panel border
@@ -1188,20 +1206,11 @@ public final class CreativeTabBarController {
             } else {
                 graphics.enableScissor(leftPos - 10, topPos + imageHeight, leftPos + imageWidth + 10, topPos + imageHeight + 36);
             }
-            GuiCompat.blitVanillaTab(graphics, isTop, false, col, x, unselY);
+            GuiCompat.blitVanillaTab(graphics, row, TabState.UNSELECTED, col, x, unselY);
             graphics.disableScissor();
         }
 
         GuiCompat.renderItem(graphics, icon, x + 5, iconY);
-    }
-
-    private static void drawAnimatedGroupTab(GuiGraphics graphics, int slot, int leftPos, int topPos,
-                                             int imageWidth, int imageHeight, TabGroup group,
-                                             float progress, boolean becomingSelected, boolean selectedPass) {
-        if (becomingSelected != selectedPass) {
-            return;
-        }
-        drawGroupTab(graphics, slot, leftPos, topPos, imageHeight, group, becomingSelected);
     }
 
     private static void renderEditButton(GuiGraphics graphics, int leftPos, int topPos, int imageWidth, int imageHeight,
@@ -1212,16 +1221,16 @@ public final class CreativeTabBarController {
         GuiCompat.blitTexture(graphics, hovered ? TEX_EDIT_BTN_HL : TEX_EDIT_BTN, x, y, EDIT_BTN_SIZE, EDIT_BTN_SIZE);
     }
 
-    private static float[] buildSpeedCurve(float[] points, int samples) {
-        float[] positions = new float[samples + 1];
+    private static float[] buildSpeedCurve(float[] points) {
+        float[] positions = new float[CURVE_SAMPLES + 1];
         float total = 0.0F;
-        for (int i = 1; i <= samples; i++) {
-            float time = (i - 0.5F) / samples;
-            total += sampleSpeed(points, time) / samples;
+        for (int i = 1; i <= CURVE_SAMPLES; i++) {
+            float time = (i - 0.5F) / CURVE_SAMPLES;
+            total += sampleSpeed(points, time) / CURVE_SAMPLES;
             positions[i] = total;
         }
         if (total > 0.0F) {
-            for (int i = 0; i <= samples; i++) {
+            for (int i = 0; i <= CURVE_SAMPLES; i++) {
                 positions[i] /= total;
             }
         }
@@ -1257,32 +1266,36 @@ public final class CreativeTabBarController {
     }
 
     private static float easeInOutCubic(float t) {
-        float c = Math.max(0.0F, Math.min(1.0F, t));
-        return c < 0.5F
-                ? 4.0F * c * c * c
-                : 1.0F - (float) Math.pow(-2.0F * c + 2.0F, 3.0F) * 0.5F;
+        float clamped = Math.max(0.0F, Math.min(1.0F, t));
+        return clamped < 0.5F
+                ? 4.0F * clamped * clamped * clamped
+                : 1.0F - (float) Math.pow(-2.0F * clamped + 2.0F, 3.0F) * 0.5F;
     }
 
     private static float easeOutBack(float t, float overshoot) {
-        float c = Math.max(0.0F, Math.min(1.0F, t));
+        float clamped = Math.max(0.0F, Math.min(1.0F, t));
         float c3 = overshoot + 1.0F;
-        float inv = c - 1.0F;
+        float inv = clamped - 1.0F;
         return 1.0F + c3 * inv * inv * inv + overshoot * inv * inv;
     }
 
     private static float easeInCubic(float t) {
-        float c = Math.max(0.0F, Math.min(1.0F, t));
-        return c * c * c;
+        float clamped = Math.max(0.0F, Math.min(1.0F, t));
+        return clamped * clamped * clamped;
     }
 
     private static float easeInQuad(float t) {
-        float c = Math.max(0.0F, Math.min(1.0F, t));
-        return c * c;
+        float clamped = Math.max(0.0F, Math.min(1.0F, t));
+        return clamped * clamped;
     }
 
     private static int clampPage(int page, int totalItems, int perPage) {
         int pages = Math.max(1, (totalItems + perPage - 1) / perPage);
         return Math.max(0, Math.min(page, pages - 1));
+    }
+
+    private static CreativeModeTab.Row slotRow(int slot) {
+        return slot < TOP_SLOTS ? CreativeModeTab.Row.TOP : CreativeModeTab.Row.BOTTOM;
     }
 
     private static int slotX(int slot, int leftPos) {

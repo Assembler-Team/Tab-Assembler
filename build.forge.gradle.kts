@@ -22,7 +22,8 @@ val compatibleVersions: List<String> = sc.properties.rawOrNull("mod", "mc_releas
 dependencies {
     annotationProcessor("org.spongepowered:mixin:${sc.properties["deps.mixin"]}:processor")
     compileOnly(annotationProcessor("io.github.llamalad7:mixinextras-common:${sc.properties["deps.mixinextras"]}")!!)
-    implementation(jarJar("io.github.llamalad7:mixinextras-forge:${sc.properties["deps.mixinextras"]}:slim")!!)
+    implementation("io.github.llamalad7:mixinextras-forge:${sc.properties["deps.mixinextras"]}")
+    jarJar("io.github.llamalad7:mixinextras-forge:${sc.properties["deps.mixinextras"]}:slim")
     compileOnly("org.jspecify:jspecify:${sc.properties["deps.jspecify"]}")
 }
 

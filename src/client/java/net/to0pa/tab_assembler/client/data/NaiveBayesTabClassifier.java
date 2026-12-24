@@ -3,7 +3,6 @@ package net.to0pa.tab_assembler.client.data;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.ItemStack;
-import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -13,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -121,12 +121,12 @@ public final class NaiveBayesTabClassifier {
     private NaiveBayesTabClassifier() {
     }
 
-    public static @Nullable ModrinthCategory classify(CreativeModeTab tab, ResourceLocation tabId,
+    public static Optional<ModrinthCategory> classify(CreativeModeTab tab, ResourceLocation tabId,
                                                       ModFileLocator.ModMeta meta,
-                                                      ModrinthTagResolver.@Nullable ModrinthProjectTags modrinthTags) {
+                                                      ModrinthTagResolver.ModrinthProjectTags modrinthTags) {
         Map<String, Double> features = extractFeatures(tab, tabId, meta, modrinthTags);
         if (features.isEmpty()) {
-            return null;
+            return Optional.empty();
         }
 
         double vocabSize = Math.max(1.0, VOCABULARY.size());
@@ -160,14 +160,14 @@ public final class NaiveBayesTabClassifier {
         }
 
         if (best == null || (bestScore - nullScore) < MIN_LOG_GAIN) {
-            return null;
+            return Optional.empty();
         }
-        return best;
+        return Optional.of(best);
     }
 
     private static Map<String, Double> extractFeatures(CreativeModeTab tab, ResourceLocation tabId,
                                                        ModFileLocator.ModMeta meta,
-                                                       ModrinthTagResolver.@Nullable ModrinthProjectTags modrinthTags) {
+                                                       ModrinthTagResolver.ModrinthProjectTags modrinthTags) {
         Map<String, Double> features = new HashMap<>();
 
         // 1. Tab name & tab path tokens (strongest per-tab signal)
@@ -180,20 +180,18 @@ public final class NaiveBayesTabClassifier {
         addTokens(features, meta.description(), 0.9);
 
         // 3. Modrinth primary & additional tags (when available)
-        if (modrinthTags != null) {
-            for (String tag : modrinthTags.primary()) {
-                String lower = tag.toLowerCase(Locale.ROOT);
-                addFeature(features, "mr_primary:" + lower, 2.2);
-            }
-            for (String tag : modrinthTags.additional()) {
-                String lower = tag.toLowerCase(Locale.ROOT);
-                addFeature(features, "mr_extra:" + lower, 1.0);
-            }
+        for (String tag : modrinthTags.primary()) {
+            String lower = tag.toLowerCase(Locale.ROOT);
+            addFeature(features, "mr_primary:" + lower, 2.2);
+        }
+        for (String tag : modrinthTags.additional()) {
+            String lower = tag.toLowerCase(Locale.ROOT);
+            addFeature(features, "mr_extra:" + lower, 1.0);
         }
 
         // 4. Inspect actual items inside the tab (fast bounded sample)
         Collection<ItemStack> displayItems = tab.getDisplayItems();
-        if (displayItems != null && !displayItems.isEmpty()) {
+        if (!displayItems.isEmpty()) {
             int sampled = 0;
             int foodCount = 0;
             int spawnEggCount = 0;
@@ -343,10 +341,10 @@ public final class NaiveBayesTabClassifier {
                 }
 
                 // Add sublinearly weighted vocabulary tokens from item paths (only tokens in model vocabulary)
-                for (Map.Entry<String, Integer> e : stemFreq.entrySet()) {
-                    if (VOCABULARY.contains(e.getKey())) {
-                        double sublinear = Math.min(1.6, 0.35 * Math.log(1.0 + e.getValue()));
-                        addFeature(features, e.getKey(), sublinear);
+                for (Map.Entry<String, Integer> stem : stemFreq.entrySet()) {
+                    if (VOCABULARY.contains(stem.getKey())) {
+                        double sublinear = Math.min(1.6, 0.35 * Math.log(1.0 + stem.getValue()));
+                        addFeature(features, stem.getKey(), sublinear);
                     }
                 }
             }
@@ -375,8 +373,8 @@ public final class NaiveBayesTabClassifier {
         int len = raw.length();
         int start = -1;
         for (int i = 0; i < len; i++) {
-            char c = raw.charAt(i);
-            boolean isLetterOrDigit = Character.isLetterOrDigit(c);
+            char character = raw.charAt(i);
+            boolean isLetterOrDigit = Character.isLetterOrDigit(character);
             if (!isLetterOrDigit) {
                 if (start >= 0) {
                     emitToken(raw, start, i, out);
@@ -384,7 +382,7 @@ public final class NaiveBayesTabClassifier {
                 }
             } else {
                 // Split camelCase boundaries (e.g., "NetherExoticism" -> "nether", "exoticism")
-                if (start >= 0 && Character.isUpperCase(c) && i > start && Character.isLowerCase(raw.charAt(i - 1))) {
+                if (start >= 0 && Character.isUpperCase(character) && i > start && Character.isLowerCase(raw.charAt(i - 1))) {
                     emitToken(raw, start, i, out);
                     start = i;
                 } else if (start < 0) {
@@ -610,8 +608,8 @@ public final class NaiveBayesTabClassifier {
 
     private static void train(ModrinthCategory category, double weight, String... features) {
         Map<String, Double> map = FEATURE_WEIGHTS.get(category);
-        for (String f : features) {
-            String key = f.toLowerCase(Locale.ROOT);
+        for (String feature : features) {
+            String key = feature.toLowerCase(Locale.ROOT);
             map.merge(key, weight, Double::sum);
             VOCABULARY.add(key);
         }

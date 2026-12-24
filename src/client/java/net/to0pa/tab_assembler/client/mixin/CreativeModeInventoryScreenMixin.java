@@ -1,5 +1,8 @@
 package net.to0pa.tab_assembler.client.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kikugie.fletching_table.mixin.MixinEnvironment;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -34,11 +37,11 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 //? if >=26.1 {
 /*import net.minecraft.client.input.MouseButtonEvent;
@@ -62,10 +65,10 @@ import net.fabricmc.fabric.impl.itemgroup.FabricItemGroup;
 @ApiStatus.Internal
 @MixinEnvironment(type = MixinEnvironment.Env.CLIENT)
 @Mixin(CreativeModeInventoryScreen.class)
-public abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<CreativeModeInventoryScreen.ItemPickerMenu> implements CreativeScrollView {
+abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<CreativeModeInventoryScreen.ItemPickerMenu> implements CreativeScrollView {
     @Shadow
     @Final
-    private static SimpleContainer CONTAINER;
+    static SimpleContainer CONTAINER;
 
     @Shadow
     private static CreativeModeTab selectedTab;
@@ -143,34 +146,16 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         this.tab_assembler$lastItemsSize = -1;
         this.tab_assembler$lastScrollFrameNanos = 0L;
 
-        if (selectedTab != null && !TabGroupManager.isSpecialTab(selectedTab)) {
-            ResourceLocation selectedId = RegistryCompat.getTabId(selectedTab);
-            if (selectedId == null && tab_assembler$lastSelectedTabId != null) {
-                CreativeModeTab updatedCustom = TabGroupManager.get().findCustomTab(tab_assembler$lastSelectedTabId);
-                if (updatedCustom != null && !TabGroupManager.get().isTabHidden(tab_assembler$lastSelectedTabId)) {
-                    tab_assembler$selectTabFromGroup(updatedCustom);
-                    selectedId = tab_assembler$lastSelectedTabId;
-                }
-            }
-            if (selectedId == null || TabGroupManager.get().isTabHidden(selectedTab)) {
-                CreativeModeTab fallback = TabGroupManager.get().firstVisibleTab();
-                tab_assembler$selectTabFromGroup(fallback != null ? fallback : CreativeModeTabs.searchTab());
-            } else {
-                CreativeModeTab updatedCustom = TabGroupManager.get().findCustomTab(selectedId);
-                if (updatedCustom != null && updatedCustom != selectedTab) {
-                    tab_assembler$selectTabFromGroup(updatedCustom);
-                }
-            }
-        }
+        tab_assembler$restoreSelectedTab();
 
         //? if fabric {
         // Remove Fabric API's built-in page buttons (10x12 at leftPos+171, topPos+4) so ours take their exact slot
         List<GuiEventListener> toRemove = new ArrayList<>();
         for (GuiEventListener child : children()) {
-            if (child instanceof Button btn
-                    && btn.getWidth() == 10 && btn.getHeight() == 12
-                    && btn.getY() == topPos + 4
-                    && (btn.getX() == leftPos + 171 || btn.getX() == leftPos + 181)) {
+            if (child instanceof Button button
+                    && button.getWidth() == 10 && button.getHeight() == 12
+                    && button.getY() == topPos + 4
+                    && (button.getX() == leftPos + 171 || button.getX() == leftPos + 181)) {
                 toRemove.add(child);
             }
         }
@@ -181,9 +166,9 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         /*// Remove Forge/NeoForge's built-in page buttons (20x20 at topPos-50) and collapse loader pages so only our page UI shows
         List<GuiEventListener> toRemove = new ArrayList<>();
         for (GuiEventListener child : children()) {
-            if (child instanceof Button btn
-                    && btn.getWidth() == 20 && btn.getHeight() == 20
-                    && btn.getY() == topPos - 50) {
+            if (child instanceof Button button
+                    && button.getWidth() == 20 && button.getHeight() == 20
+                    && button.getY() == topPos - 50) {
                 toRemove.add(child);
             }
         }
@@ -196,19 +181,44 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         currentPage = specialOnlyPage;
 
         tab_assembler$prevPageButton = addRenderableWidget(
-                Button.builder(Component.literal("<"), b -> CreativeTabBarController.prevPage())
+                Button.builder(Component.literal("<"), button -> CreativeTabBarController.prevPage())
                         .pos(leftPos, topPos - 50)
                         .size(20, 20)
                         .build()
         );
         tab_assembler$nextPageButton = addRenderableWidget(
-                Button.builder(Component.literal(">"), b -> CreativeTabBarController.nextPage())
+                Button.builder(Component.literal(">"), button -> CreativeTabBarController.nextPage())
                         .pos(leftPos + imageWidth - 20, topPos - 50)
                         .size(20, 20)
                         .build()
         );
         tab_assembler$syncPageButtons();
         *///?}
+    }
+
+    /**
+     * Custom tabs are rebuilt whenever they are edited, so the selected tab may be an outdated copy, hidden or gone.
+     */
+    @Unique
+    private void tab_assembler$restoreSelectedTab() {
+        if (selectedTab == null || TabGroupManager.isSpecialTab(selectedTab)) {
+            return;
+        }
+
+        TabGroupManager manager = TabGroupManager.get();
+        Optional<ResourceLocation> selectedId = RegistryCompat.getTabId(selectedTab);
+        if (selectedId.isEmpty()) {
+            selectedId = Optional.ofNullable(tab_assembler$lastSelectedTabId)
+                    .filter(id -> manager.findCustomTab(id).isPresent());
+        }
+
+        if (selectedId.isEmpty() || manager.isTabHidden(selectedId.get())) {
+            tab_assembler$selectTabFromGroup(manager.firstVisibleTab().orElseGet(CreativeModeTabs::searchTab));
+            return;
+        }
+        manager.findCustomTab(selectedId.get())
+                .filter(updatedTab -> updatedTab != selectedTab)
+                .ifPresent(this::tab_assembler$selectTabFromGroup);
     }
 
     @Unique
@@ -235,7 +245,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 
     @Unique
     private void tab_assembler$selectTabFromGroup(CreativeModeTab tab) {
-        boolean isCustom = TabGroupManager.get().findCustomTabId(tab) != null;
+        boolean isCustom = TabGroupManager.get().findCustomTabId(tab).isPresent();
         //? if fabric && >=26.1 {
         /*FabricCreativeModeInventoryScreen fabricScreen = (FabricCreativeModeInventoryScreen) (Object) this;
         if (isCustom) {
@@ -247,7 +257,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
             }
         }
         *///?} elif fabric && >=1.21 {
-        FabricCreativeInventoryScreen fabricScreen = (FabricCreativeInventoryScreen) (Object) this;
+        FabricCreativeInventoryScreen fabricScreen = (FabricCreativeInventoryScreen) this;
         if (isCustom) {
             ((FabricItemGroupImpl) tab).fabric_setPage(fabricScreen.getCurrentPage());
         } else {
@@ -289,7 +299,7 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     @Inject(method = "selectTab", at = @At("TAIL"))
     private void tab_assembler$onSelectTab(CreativeModeTab tab, CallbackInfo ci) {
         if (!TabGroupManager.isSpecialTab(tab)) {
-            tab_assembler$lastSelectedTabId = RegistryCompat.getTabId(tab);
+            tab_assembler$lastSelectedTabId = RegistryCompat.getTabId(tab).orElse(null);
         }
         TabGroupManager.get().rememberSelectedTab(tab);
         CreativeTabBarController.onTabSelected(this.tab_assembler$prevSelectedTab, tab);
@@ -461,12 +471,12 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         int clipBottom = this.topPos + (fracPx > 0 ? 106 : 107);
 
         graphics.enableScissor(this.leftPos + 8, clipTop, this.leftPos + 170, clipBottom);
-        for (int r = 0; r <= maxVisibleRow; r++) {
-            CustomTab.CategoryHeader header = categories.get(baseRow + r);
+        for (int visibleRow = 0; visibleRow <= maxVisibleRow; visibleRow++) {
+            CustomTab.CategoryHeader header = categories.get(baseRow + visibleRow);
             if (header == null) {
                 continue;
             }
-            int rowTop = this.topPos + 17 + r * 18 - fracPx;
+            int rowTop = this.topPos + 17 + visibleRow * 18 - fracPx;
             graphics.fill(this.leftPos + 8, rowTop, this.leftPos + 170, rowTop + 18, 0xFFC6C6C6);
 
             boolean hovered = mouseX >= this.leftPos + 8 && mouseX < this.leftPos + 170
@@ -475,7 +485,11 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
             int fgColor = hovered ? 0xFF202020 : 0xFF3F3F3F;
             int lineColor = hovered ? 0xFF3F3F3F : 0xFF555555;
 
-            GuiCompat.drawCategoryChevron(graphics, this.leftPos + 11, rowTop + 7, header.collapsed(), fgColor);
+            if (header.collapsed()) {
+                GuiCompat.drawCollapsedChevron(graphics, this.leftPos + 11, rowTop + 7, fgColor);
+            } else {
+                GuiCompat.drawExpandedChevron(graphics, this.leftPos + 11, rowTop + 7, fgColor);
+            }
 
             Component label = Component.literal(header.name()).withStyle(ChatFormatting.BOLD);
             int textX = this.leftPos + 20;
@@ -583,28 +597,25 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
     }
 
     //? if >=1.20.2 {
-    @Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY,
-                                             CallbackInfoReturnable<Boolean> cir) {
-        if (tab_assembler$handleSmoothScroll(scrollY)) {
-            cir.setReturnValue(true);
-        }
+    @WrapMethod(method = "mouseScrolled")
+    private boolean tab_assembler$mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY,
+                                                Operation<Boolean> original) {
+        return tab_assembler$handleSmoothScroll(scrollY) || original.call(mouseX, mouseY, scrollX, scrollY);
     }
     //?} else {
-    /*@Inject(method = "mouseScrolled", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$mouseScrolled(double mouseX, double mouseY, double scrollY,
-                                             CallbackInfoReturnable<Boolean> cir) {
-        if (tab_assembler$handleSmoothScroll(scrollY)) {
-            cir.setReturnValue(true);
-        }
+    /*@WrapMethod(method = "mouseScrolled")
+    private boolean tab_assembler$mouseScrolled(double mouseX, double mouseY, double scrollY,
+                                                Operation<Boolean> original) {
+        return tab_assembler$handleSmoothScroll(scrollY) || original.call(mouseX, mouseY, scrollY);
     }
     *///?}
 
     //? if >=26.1 {
-    /*@Inject(method = "extractTabButton", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$suppressCategoryTabs(GuiGraphics graphics, int mouseX, int mouseY, CreativeModeTab tab, CallbackInfo ci) {
-        if (!TabGroupManager.isSpecialTab(tab) || CreativeTabBarController.isAnimatingSpecialTab(tab)) {
-            ci.cancel();
+    /*@WrapMethod(method = "extractTabButton")
+    private void tab_assembler$suppressCategoryTabs(GuiGraphics graphics, int mouseX, int mouseY, CreativeModeTab tab,
+                                                    Operation<Void> original) {
+        if (TabGroupManager.isSpecialTab(tab) && !CreativeTabBarController.isAnimatingSpecialTab(tab)) {
+            original.call(graphics, mouseX, mouseY, tab);
         }
     }
 
@@ -646,32 +657,28 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         CreativeTabBarController.renderTooltips(graphics, font, leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
 
-    @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$mouseClicked(MouseButtonEvent event, boolean doubleClick, CallbackInfoReturnable<Boolean> cir) {
-        if (tab_assembler$handleCategoryRowClick(event.x(), event.y(), event.button())) {
-            cir.setReturnValue(true);
-            return;
-        }
-        if (CreativeTabBarController.handleMouseClicked(
-                (CreativeModeInventoryScreen) (Object) this,
-                leftPos, topPos, imageWidth, imageHeight,
-                event.x(), event.y(), event.button(),
-                this::tab_assembler$selectTabFromGroup)) {
-            cir.setReturnValue(true);
-        }
+    @WrapMethod(method = "mouseClicked")
+    private boolean tab_assembler$mouseClicked(MouseButtonEvent event, boolean doubleClick, Operation<Boolean> original) {
+        return tab_assembler$handleCategoryRowClick(event.x(), event.y(), event.button())
+                || CreativeTabBarController.handleMouseClicked(
+                        (CreativeModeInventoryScreen) (Object) this,
+                        leftPos, topPos, imageWidth, imageHeight,
+                        event.x(), event.y(), event.button(),
+                        this::tab_assembler$selectTabFromGroup)
+                || original.call(event, doubleClick);
     }
 
-    @Inject(method = "hasClickedOutside", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$hasClickedOutside(double mouseX, double mouseY, int left, int top, CallbackInfoReturnable<Boolean> cir) {
-        if (CreativeTabBarController.isMouseOverCustomUi(leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY)) {
-            cir.setReturnValue(false);
-        }
+    @ModifyReturnValue(method = "hasClickedOutside", at = @At("RETURN"))
+    private boolean tab_assembler$hasClickedOutside(boolean original, double mouseX, double mouseY, int left, int top) {
+        return original
+                && !CreativeTabBarController.isMouseOverCustomUi(leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
     *///?} else {
-    @Inject(method = "renderTabButton", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$suppressCategoryTabs(GuiGraphics graphics, CreativeModeTab tab, CallbackInfo ci) {
-        if (!TabGroupManager.isSpecialTab(tab) || CreativeTabBarController.isAnimatingSpecialTab(tab)) {
-            ci.cancel();
+    @WrapMethod(method = "renderTabButton")
+    private void tab_assembler$suppressCategoryTabs(GuiGraphics graphics, CreativeModeTab tab,
+                                                    Operation<Void> original) {
+        if (TabGroupManager.isSpecialTab(tab) && !CreativeTabBarController.isAnimatingSpecialTab(tab)) {
+            original.call(graphics, tab);
         }
     }
 
@@ -706,40 +713,32 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
         CreativeTabBarController.renderTooltips(graphics, font, leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
 
-    @Inject(method = "mouseClicked", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$mouseClicked(double mouseX, double mouseY, int button, CallbackInfoReturnable<Boolean> cir) {
-        if (tab_assembler$handleCategoryRowClick(mouseX, mouseY, button)) {
-            cir.setReturnValue(true);
-            return;
-        }
-        if (CreativeTabBarController.handleMouseClicked(
-                (CreativeModeInventoryScreen) (Object) this,
-                leftPos, topPos, imageWidth, imageHeight,
-                mouseX, mouseY, button,
-                this::tab_assembler$selectTabFromGroup)) {
-            cir.setReturnValue(true);
-        }
+    @WrapMethod(method = "mouseClicked")
+    private boolean tab_assembler$mouseClicked(double mouseX, double mouseY, int button, Operation<Boolean> original) {
+        return tab_assembler$handleCategoryRowClick(mouseX, mouseY, button)
+                || CreativeTabBarController.handleMouseClicked(
+                        (CreativeModeInventoryScreen) (Object) this,
+                        leftPos, topPos, imageWidth, imageHeight,
+                        mouseX, mouseY, button,
+                        this::tab_assembler$selectTabFromGroup)
+                || original.call(mouseX, mouseY, button);
     }
 
-    @Inject(method = "hasClickedOutside", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$hasClickedOutside(double mouseX, double mouseY, int left, int top, int button, CallbackInfoReturnable<Boolean> cir) {
-        if (CreativeTabBarController.isMouseOverCustomUi(leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY)) {
-            cir.setReturnValue(false);
-        }
+    @ModifyReturnValue(method = "hasClickedOutside", at = @At("RETURN"))
+    private boolean tab_assembler$hasClickedOutside(boolean original, double mouseX, double mouseY, int left, int top, int button) {
+        return original
+                && !CreativeTabBarController.isMouseOverCustomUi(leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
     //?}
 
-    @Inject(method = "checkTabClicked", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$suppressCategoryClicks(CreativeModeTab tab, double relX, double relY, CallbackInfoReturnable<Boolean> cir) {
-        if (!TabGroupManager.isSpecialTab(tab)) {
-            cir.setReturnValue(false);
-        }
+    @ModifyReturnValue(method = "checkTabClicked", at = @At("RETURN"))
+    private boolean tab_assembler$suppressCategoryClicks(boolean original, CreativeModeTab tab, double relX, double relY) {
+        return original && TabGroupManager.isSpecialTab(tab);
     }
 
-    @Inject(method = "checkTabHovering", at = @At("HEAD"), cancellable = true)
-    private void tab_assembler$suppressCategoryHovering(GuiGraphics graphics, CreativeModeTab tab, int mouseX, int mouseY, CallbackInfoReturnable<Boolean> cir) {
-        if (!TabGroupManager.isSpecialTab(tab)) {
-            cir.setReturnValue(false);
-        }
+    @WrapMethod(method = "checkTabHovering")
+    private boolean tab_assembler$suppressCategoryHovering(GuiGraphics graphics, CreativeModeTab tab, int mouseX, int mouseY,
+                                                           Operation<Boolean> original) {
+        return TabGroupManager.isSpecialTab(tab) && original.call(graphics, tab, mouseX, mouseY);
     }
 }

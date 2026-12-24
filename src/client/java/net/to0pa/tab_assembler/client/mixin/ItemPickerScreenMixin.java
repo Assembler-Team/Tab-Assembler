@@ -26,7 +26,7 @@ import java.util.function.Predicate;
 @ApiStatus.Internal
 @MixinEnvironment(type = MixinEnvironment.Env.CLIENT)
 @Mixin(ItemPickerScreen.class)
-public abstract class ItemPickerScreenMixin {
+abstract class ItemPickerScreenMixin {
     @Shadow(remap = false)
     private static int lastItemTab;
 
@@ -75,7 +75,9 @@ public abstract class ItemPickerScreenMixin {
             this.tab_assembler$needsRestore = false;
             return;
         }
-        this.tab_assembler$groups = PickerTabGroups.build(this.blocks, this.filter, this.tabs.size());
+        this.tab_assembler$groups = PickerTabGroups.build(
+                this.blocks ? PickerTabGroups.Kind.BLOCKS : PickerTabGroups.Kind.ITEMS,
+                this.filter, this.tabs.size()).orElse(null);
         this.tab_assembler$needsRestore = this.tab_assembler$groups != null;
     }
 
@@ -108,23 +110,23 @@ public abstract class ItemPickerScreenMixin {
             remap = false
     )
     private void tab_assembler$wrapTabButton(ItemPickerScreen instance, ImDrawList drawList, ImGuiSprite slotSprite,
-                                             int barIndex, float slot, float unit, Operation<Void> original) {
+                                             int index, float slot, float unit, Operation<Void> original) {
         PickerTabGroups groups = this.tab_assembler$groups;
         if (groups == null) {
-            original.call(instance, drawList, slotSprite, barIndex, slot, unit);
+            original.call(instance, drawList, slotSprite, index, slot, unit);
             return;
         }
         groups.renderBarSlot(
                 drawList,
                 slotSprite,
-                barIndex,
+                index,
                 slot,
                 unit,
                 this.tab,
                 nativeIndex -> {
-                    int prev = this.tab;
+                    int previousTab = this.tab;
                     original.call(instance, drawList, slotSprite, nativeIndex, slot, unit);
-                    if (this.tab != prev) {
+                    if (this.tab != previousTab) {
                         groups.rememberTab(this.tab);
                     }
                 },

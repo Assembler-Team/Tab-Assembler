@@ -2,17 +2,15 @@ package net.to0pa.tab_assembler.client.data;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
+import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.to0pa.tab_assembler.TabAssembler;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -31,26 +29,37 @@ public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hidde
             .disableHtmlEscaping()
             .create();
 
+    private record Settings(boolean animations, boolean soberTabs, RecognitionAlgorithm recognitionAlgorithm) {
+        static final MapCodec<Settings> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
+                Codec.BOOL.optionalFieldOf("animations")
+                        .xmap(opt -> opt.orElse(true), Optional::of)
+                        .forGetter(Settings::animations),
+                Codec.BOOL.optionalFieldOf("sober_tabs")
+                        .xmap(opt -> opt.orElse(false), Optional::of)
+                        .forGetter(Settings::soberTabs),
+                RecognitionAlgorithm.CODEC.optionalFieldOf("recognition_algorithm")
+                        .xmap(opt -> opt.orElse(RecognitionAlgorithm.NAIVE_BAYES), Optional::of)
+                        .forGetter(Settings::recognitionAlgorithm)
+        ).apply(instance, Settings::new));
+    }
+
+    // Older DataFixerUpper versions write the keys of a group of more than 4 fields out of order,
+    // so the settings are nested to keep the file readable
     public static final Codec<TabGroupConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+            Settings.MAP_CODEC.forGetter(TabGroupConfig::settings),
             TabGroup.CODEC.listOf().fieldOf("groups").forGetter(TabGroupConfig::groups),
             ResourceLocation.CODEC.listOf().optionalFieldOf("hidden_tabs")
                     .xmap(opt -> opt.orElse(List.of()), Optional::of)
                     .forGetter(TabGroupConfig::hiddenTabs),
             CustomTab.CODEC.listOf().optionalFieldOf("custom_tabs")
                     .xmap(opt -> opt.orElse(List.of()), Optional::of)
-                    .forGetter(TabGroupConfig::customTabs),
-            Codec.BOOL.optionalFieldOf("animations").forGetter(cfg -> Optional.of(cfg.animations())),
-            Codec.BOOL.optionalFieldOf("disable_animations").forGetter(cfg -> Optional.empty()),
-            Codec.BOOL.optionalFieldOf("sober_tabs")
-                    .xmap(opt -> opt.orElse(false), Optional::of)
-                    .forGetter(TabGroupConfig::soberTabs),
-            RecognitionAlgorithm.CODEC.optionalFieldOf("recognition_algorithm")
-                    .xmap(opt -> opt.orElse(RecognitionAlgorithm.NAIVE_BAYES), Optional::of)
-                    .forGetter(TabGroupConfig::recognitionAlgorithm)
-    ).apply(instance, (groups, hiddenTabs, customTabs, animationsOpt, legacyDisableOpt, soberTabs, algo) -> {
-        boolean animations = animationsOpt.orElseGet(() -> !legacyDisableOpt.orElse(false));
-        return new TabGroupConfig(groups, hiddenTabs, customTabs, animations, soberTabs, algo);
-    }));
+                    .forGetter(TabGroupConfig::customTabs)
+    ).apply(instance, (settings, groups, hiddenTabs, customTabs) -> new TabGroupConfig(groups, hiddenTabs, customTabs,
+            settings.animations(), settings.soberTabs(), settings.recognitionAlgorithm())));
+
+    private Settings settings() {
+        return new Settings(animations, soberTabs, recognitionAlgorithm);
+    }
 
     public static Path configPath() {
         return Minecraft.getInstance().gameDirectory.toPath()
@@ -58,19 +67,18 @@ public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hidde
                 .resolve("tab_assembler.json");
     }
 
-    public static @Nullable TabGroupConfig load() {
+    public static Optional<TabGroupConfig> load() {
         Path path = configPath();
         if (!Files.isRegularFile(path)) {
-            return null;
+            return Optional.empty();
         }
         try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
             JsonElement json = JsonParser.parseReader(reader);
             return CODEC.parse(JsonOps.INSTANCE, json)
-                    .resultOrPartial(err -> TabAssembler.LOGGER.warn("Failed to parse tab_assembler.json: {}", err))
-                    .orElse(null);
+                    .resultOrPartial(err -> TabAssembler.LOGGER.warn("Failed to parse tab_assembler.json: {}", err));
         } catch (Exception e) {
             TabAssembler.LOGGER.error("Error reading {}", path, e);
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -78,77 +86,17 @@ public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hidde
         Path path = configPath();
         try {
             Files.createDirectories(path.getParent());
-            JsonElement encoded = CODEC.encodeStart(JsonOps.INSTANCE, config)
-                    .resultOrPartial(err -> TabAssembler.LOGGER.warn("Failed to encode tab_assembler.json: {}", err))
-                    .orElse(null);
-            if (encoded == null) {
+            Optional<JsonElement> encoded = CODEC.encodeStart(JsonOps.INSTANCE, config)
+                    .resultOrPartial(err -> TabAssembler.LOGGER.warn("Failed to encode tab_assembler.json: {}", err));
+            if (encoded.isEmpty()) {
                 return;
             }
-            JsonElement formatted = orderKeysForReadability(encoded);
             try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-                GSON.toJson(formatted, writer);
+                GSON.toJson(encoded.get(), writer);
                 writer.write('\n');
             }
         } catch (IOException e) {
             TabAssembler.LOGGER.error("Error writing {}", path, e);
-        }
-    }
-
-    private static JsonElement orderKeysForReadability(JsonElement encoded) {
-        if (!encoded.isJsonObject()) {
-            return encoded;
-        }
-        JsonObject raw = encoded.getAsJsonObject();
-        JsonObject root = new JsonObject();
-        copyKey(raw, root, "animations");
-        copyKey(raw, root, "sober_tabs");
-        copyKey(raw, root, "recognition_algorithm");
-
-        JsonArray orderedGroups = new JsonArray();
-        JsonElement rawGroups = raw.get("groups");
-        if (rawGroups != null && rawGroups.isJsonArray()) {
-            for (JsonElement elem : rawGroups.getAsJsonArray()) {
-                if (elem.isJsonObject()) {
-                    JsonObject gRaw = elem.getAsJsonObject();
-                    JsonObject gOrdered = new JsonObject();
-                    copyKey(gRaw, gOrdered, "id");
-                    copyKey(gRaw, gOrdered, "name");
-                    copyKey(gRaw, gOrdered, "icon");
-                    copyKey(gRaw, gOrdered, "color");
-                    copyKey(gRaw, gOrdered, "tabs");
-                    orderedGroups.add(gOrdered);
-                } else {
-                    orderedGroups.add(elem);
-                }
-            }
-        }
-        root.add("groups", orderedGroups);
-        copyKey(raw, root, "hidden_tabs");
-
-        JsonElement rawCustomTabs = raw.get("custom_tabs");
-        if (rawCustomTabs != null && rawCustomTabs.isJsonArray()) {
-            JsonArray orderedCustom = new JsonArray();
-            for (JsonElement elem : rawCustomTabs.getAsJsonArray()) {
-                if (elem.isJsonObject()) {
-                    JsonObject cRaw = elem.getAsJsonObject();
-                    JsonObject cOrdered = new JsonObject();
-                    copyKey(cRaw, cOrdered, "id");
-                    copyKey(cRaw, cOrdered, "name");
-                    copyKey(cRaw, cOrdered, "icon");
-                    copyKey(cRaw, cOrdered, "items");
-                    orderedCustom.add(cOrdered);
-                } else {
-                    orderedCustom.add(elem);
-                }
-            }
-            root.add("custom_tabs", orderedCustom);
-        }
-        return root;
-    }
-
-    private static void copyKey(JsonObject from, JsonObject to, String key) {
-        if (from.has(key)) {
-            to.add(key, from.get(key));
         }
     }
 }

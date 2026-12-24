@@ -1,11 +1,11 @@
 package net.to0pa.tab_assembler.client.data;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.Dynamic;
+import com.mojang.serialization.JsonOps;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.to0pa.tab_assembler.TabAssembler;
-import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,21 +23,63 @@ import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ModrinthTagResolver {
     public record ModrinthProjectTags(Set<String> primary, Set<String> additional) {
+        public static final ModrinthProjectTags EMPTY = new ModrinthProjectTags(Set.of(), Set.of());
+
         public boolean isEmpty() {
             return primary.isEmpty() && additional.isEmpty();
         }
     }
 
+    private record VersionFilesRequest(List<String> hashes, String algorithm) {
+        static final Codec<VersionFilesRequest> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                Codec.STRING.listOf().fieldOf("hashes").forGetter(VersionFilesRequest::hashes),
+                Codec.STRING.fieldOf("algorithm").forGetter(VersionFilesRequest::algorithm)
+        ).apply(instance, VersionFilesRequest::new));
+    }
+
+    private record ModrinthProject(Optional<String> id, Optional<String> projectType,
+                                   List<String> categories, List<String> additionalCategories) {
+        static final Codec<ModrinthProject> CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                Codec.STRING.optionalFieldOf("id").forGetter(ModrinthProject::id),
+                Codec.STRING.optionalFieldOf("project_type").forGetter(ModrinthProject::projectType),
+                Codec.STRING.listOf().optionalFieldOf("categories", List.of())
+                        .forGetter(ModrinthProject::categories),
+                Codec.STRING.listOf().optionalFieldOf("additional_categories", List.of())
+                        .forGetter(ModrinthProject::additionalCategories)
+        ).apply(instance, ModrinthProject::new));
+
+        boolean isMod() {
+            return projectType.isEmpty() || projectType.get().equals("mod");
+        }
+
+        ModrinthProjectTags tags() {
+            Set<String> primary = new HashSet<>();
+            for (String category : categories) {
+                primary.add(category.toLowerCase(Locale.ROOT));
+            }
+            Set<String> additional = new HashSet<>();
+            for (String category : additionalCategories) {
+                additional.add(category.toLowerCase(Locale.ROOT));
+            }
+            additional.removeAll(primary);
+            return new ModrinthProjectTags(primary, additional);
+        }
+    }
+
+    private static final Codec<String> VERSION_PROJECT_ID_CODEC = Codec.STRING.fieldOf("project_id").codec();
+
     private static final String API_BASE = "https://api.modrinth.com/v2";
-    private static final String USER_AGENT = "To0pa/TabAssembler/0.1.0";
+    private static final String USER_AGENT = "To0pa/TabAssembler/" + ModFileLocator.modVersion(TabAssembler.MOD_ID);
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final int MAX_SLUG_FALLBACKS = 20;
 
@@ -47,8 +89,8 @@ public final class ModrinthTagResolver {
     private ModrinthTagResolver() {
     }
 
-    public static @Nullable ModrinthProjectTags cached(String modId) {
-        return SESSION_CACHE.get(modId);
+    public static Optional<ModrinthProjectTags> cached(String modId) {
+        return Optional.ofNullable(SESSION_CACHE.get(modId));
     }
 
     public static CompletableFuture<Map<String, ModrinthProjectTags>> resolveAsync(Set<String> modIds) {
@@ -80,13 +122,9 @@ public final class ModrinthTagResolver {
                 // 1. Batch lookup by SHA-512 hash of each mod's jar file
                 Map<String, String> hashToModId = new HashMap<>();
                 for (String modId : toLookup) {
-                    Path jar = ModFileLocator.findModJar(modId);
-                    if (jar != null) {
-                        String hash = sha512Hex(jar);
-                        if (hash != null) {
-                            hashToModId.put(hash, modId);
-                        }
-                    }
+                    ModFileLocator.findModJar(modId)
+                            .flatMap(ModrinthTagResolver::sha512Hex)
+                            .ifPresent(hash -> hashToModId.put(hash, modId));
                 }
 
                 Map<String, String> modIdToProjectId = new HashMap<>();
@@ -115,13 +153,13 @@ public final class ModrinthTagResolver {
                         break;
                     }
                     fallbackCount++;
-                    ModrinthProjectTags tags = queryProjectBySlug(client, modId);
-                    if (tags == null && modId.contains("_")) {
+                    Optional<ModrinthProjectTags> tags = queryProjectBySlug(client, modId);
+                    if (tags.isEmpty() && modId.contains("_")) {
                         tags = queryProjectBySlug(client, modId.replace('_', '-'));
                     }
-                    if (tags != null && !tags.isEmpty()) {
-                        result.put(modId, tags);
-                        SESSION_CACHE.put(modId, tags);
+                    if (tags.isPresent() && !tags.get().isEmpty()) {
+                        result.put(modId, tags.get());
+                        SESSION_CACHE.put(modId, tags.get());
                     } else {
                         SESSION_MISSES.add(modId);
                     }
@@ -135,39 +173,29 @@ public final class ModrinthTagResolver {
 
     private static void queryVersionFiles(HttpClient client, Map<String, String> hashToModId,
                                           Map<String, String> outModIdToProjectId) throws IOException, InterruptedException {
-        JsonObject body = new JsonObject();
-        JsonArray hashes = new JsonArray();
-        for (String hash : hashToModId.keySet()) {
-            hashes.add(hash);
-        }
-        body.add("hashes", hashes);
-        body.addProperty("algorithm", "sha512");
+        VersionFilesRequest body = new VersionFilesRequest(List.copyOf(hashToModId.keySet()), "sha512");
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(API_BASE + "/version_files"))
                 .timeout(TIMEOUT)
                 .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+                .POST(HttpRequest.BodyPublishers.ofString(encode(VersionFilesRequest.CODEC, body), StandardCharsets.UTF_8))
                 .build();
 
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() != 200) {
             return;
         }
-        JsonElement parsed = JsonParser.parseString(response.body());
-        if (!parsed.isJsonObject()) {
-            return;
-        }
-        for (Map.Entry<String, JsonElement> entry : parsed.getAsJsonObject().entrySet()) {
-            String modId = hashToModId.get(entry.getKey().toLowerCase(Locale.ROOT));
-            if (modId != null && entry.getValue().isJsonObject()) {
-                JsonObject versionObj = entry.getValue().getAsJsonObject();
-                if (versionObj.has("project_id") && versionObj.get("project_id").isJsonPrimitive()) {
-                    outModIdToProjectId.put(modId, versionObj.get("project_id").getAsString());
-                }
-            }
-        }
+        // Each entry is decoded on its own, so one malformed version doesn't discard the others
+        parse(Codec.unboundedMap(Codec.STRING, Codec.PASSTHROUGH), response.body()).ifPresent(versions ->
+                versions.forEach((hash, version) -> {
+                    String modId = hashToModId.get(hash.toLowerCase(Locale.ROOT));
+                    if (modId != null) {
+                        decode(VERSION_PROJECT_ID_CODEC, version)
+                                .ifPresent(projectId -> outModIdToProjectId.put(modId, projectId));
+                    }
+                }));
     }
 
     private static Map<String, ModrinthProjectTags> queryProjectsBatch(HttpClient client, Set<String> projectIds)
@@ -175,11 +203,8 @@ public final class ModrinthTagResolver {
         if (projectIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        JsonArray arr = new JsonArray();
-        for (String id : projectIds) {
-            arr.add(id);
-        }
-        String encoded = URLEncoder.encode(arr.toString(), StandardCharsets.UTF_8);
+        String idList = encode(Codec.STRING.listOf(), List.copyOf(projectIds));
+        String encoded = URLEncoder.encode(idList, StandardCharsets.UTF_8);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(API_BASE + "/projects?ids=" + encoded))
                 .timeout(TIMEOUT)
@@ -191,28 +216,19 @@ public final class ModrinthTagResolver {
         if (response.statusCode() != 200) {
             return Collections.emptyMap();
         }
-        JsonElement parsed = JsonParser.parseString(response.body());
-        if (!parsed.isJsonArray()) {
-            return Collections.emptyMap();
-        }
         Map<String, ModrinthProjectTags> out = new HashMap<>();
-        for (JsonElement elem : parsed.getAsJsonArray()) {
-            if (!elem.isJsonObject()) {
-                continue;
-            }
-            JsonObject proj = elem.getAsJsonObject();
-            if (!proj.has("id") || !proj.get("id").isJsonPrimitive()) {
-                continue;
-            }
-            ModrinthProjectTags tags = extractTags(proj);
-            if (!tags.isEmpty()) {
-                out.put(proj.get("id").getAsString(), tags);
-            }
+        for (Dynamic<?> element : parse(Codec.PASSTHROUGH.listOf(), response.body()).orElse(List.of())) {
+            decode(ModrinthProject.CODEC, element).ifPresent(project -> {
+                ModrinthProjectTags tags = project.tags();
+                if (project.id().isPresent() && !tags.isEmpty()) {
+                    out.put(project.id().get(), tags);
+                }
+            });
         }
         return out;
     }
 
-    private static @Nullable ModrinthProjectTags queryProjectBySlug(HttpClient client, String slug) {
+    private static Optional<ModrinthProjectTags> queryProjectBySlug(HttpClient client, String slug) {
         try {
             String safeSlug = URLEncoder.encode(slug, StandardCharsets.UTF_8);
             HttpRequest request = HttpRequest.newBuilder()
@@ -223,46 +239,31 @@ public final class ModrinthTagResolver {
                     .build();
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {
-                return null;
+                return Optional.empty();
             }
-            JsonElement parsed = JsonParser.parseString(response.body());
-            if (!parsed.isJsonObject()) {
-                return null;
-            }
-            JsonObject proj = parsed.getAsJsonObject();
-            if (proj.has("project_type") && !"mod".equals(proj.get("project_type").getAsString())) {
-                return null;
-            }
-            return extractTags(proj);
+            return parse(ModrinthProject.CODEC, response.body())
+                    .filter(ModrinthProject::isMod)
+                    .map(ModrinthProject::tags);
         } catch (Exception ignored) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static ModrinthProjectTags extractTags(JsonObject project) {
-        Set<String> primary = new HashSet<>();
-        Set<String> additional = new HashSet<>();
-        if (project.has("categories") && project.get("categories").isJsonArray()) {
-            for (JsonElement e : project.getAsJsonArray("categories")) {
-                if (e.isJsonPrimitive()) {
-                    primary.add(e.getAsString().toLowerCase(Locale.ROOT));
-                }
-            }
-        }
-        if (project.has("additional_categories") && project.get("additional_categories").isJsonArray()) {
-            for (JsonElement e : project.getAsJsonArray("additional_categories")) {
-                if (e.isJsonPrimitive()) {
-                    String tag = e.getAsString().toLowerCase(Locale.ROOT);
-                    if (!primary.contains(tag)) {
-                        additional.add(tag);
-                    }
-                }
-            }
-        }
-        return new ModrinthProjectTags(primary, additional);
+    private static <T> String encode(Codec<T> codec, T value) throws IOException {
+        return codec.encodeStart(JsonOps.INSTANCE, value).result()
+                .orElseThrow(() -> new IOException("Could not encode Modrinth request"))
+                .toString();
     }
 
-    private static @Nullable String sha512Hex(Path path) {
+    private static <T> Optional<T> parse(Codec<T> codec, String json) {
+        return codec.parse(JsonOps.INSTANCE, JsonParser.parseString(json)).result();
+    }
+
+    private static <T> Optional<T> decode(Codec<T> codec, Dynamic<?> element) {
+        return codec.parse(element).result();
+    }
+
+    private static Optional<String> sha512Hex(Path path) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-512");
             byte[] buffer = new byte[16384];
@@ -274,12 +275,12 @@ public final class ModrinthTagResolver {
             }
             byte[] hash = digest.digest();
             StringBuilder sb = new StringBuilder(hash.length * 2);
-            for (byte b : hash) {
-                sb.append(String.format(Locale.ROOT, "%02x", b));
+            for (byte hashByte : hash) {
+                sb.append(String.format(Locale.ROOT, "%02x", hashByte));
             }
-            return sb.toString();
+            return Optional.of(sb.toString());
         } catch (IOException | NoSuchAlgorithmException e) {
-            return null;
+            return Optional.empty();
         }
     }
 }

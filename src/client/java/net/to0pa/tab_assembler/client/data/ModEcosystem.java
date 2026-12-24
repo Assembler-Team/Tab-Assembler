@@ -2,10 +2,10 @@ package net.to0pa.tab_assembler.client.data;
 
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.resources.ResourceLocation;
-import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -176,12 +176,10 @@ public enum ModEcosystem {
     }
 
     public ResourceLocation resolveIconItem() {
-        ResourceLocation preferred = RegistryCompat.parseId(preferredIcon);
-        if (preferred != null && RegistryCompat.itemExists(preferred)) {
-            return preferred;
-        }
-        ResourceLocation fallback = RegistryCompat.parseId(fallbackIcon);
-        return fallback != null ? fallback : TabGroup.DEFAULT_MISC_ICON;
+        return RegistryCompat.parseId(preferredIcon)
+                .filter(RegistryCompat::itemExists)
+                .or(() -> RegistryCompat.parseId(fallbackIcon))
+                .orElse(TabGroup.DEFAULT_MISC_ICON);
     }
 
     public TabGroup createGroup(List<ResourceLocation> tabs) {
@@ -208,12 +206,12 @@ public enum ModEcosystem {
         return false;
     }
 
-    public static @Nullable ModEcosystem detect(String modId, ModFileLocator.ModMeta meta, String tabDisplayName) {
-        for (ModEcosystem eco : values()) {
-            if (eco.matches(modId, meta, tabDisplayName)) {
-                return eco;
+    public static Optional<ModEcosystem> detect(String modId, ModFileLocator.ModMeta meta, String tabDisplayName) {
+        for (ModEcosystem ecosystem : values()) {
+            if (ecosystem.matches(modId, meta, tabDisplayName)) {
+                return Optional.of(ecosystem);
             }
         }
-        return null;
+        return Optional.empty();
     }
 }

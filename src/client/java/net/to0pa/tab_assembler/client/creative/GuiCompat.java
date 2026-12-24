@@ -61,6 +61,15 @@ public final class GuiCompat {
     private GuiCompat() {
     }
 
+    //? if >=1.20.2 {
+    private static ResourceLocation[] vanillaTabSprites(CreativeModeTab.Row row, TabState state) {
+        if (row == CreativeModeTab.Row.TOP) {
+            return state.isSelected() ? SELECTED_TOP : UNSELECTED_TOP;
+        }
+        return state.isSelected() ? SELECTED_BOTTOM : UNSELECTED_BOTTOM;
+    }
+    //?}
+
     public static void blitTexture(GuiGraphics graphics, ResourceLocation texture, int x, int y, int width, int height) {
         blitTextureAlpha(graphics, texture, x, y, width, height, 1.0F);
     }
@@ -93,10 +102,6 @@ public final class GuiCompat {
         //?}
     }
 
-    public static void blitTintedTexture(GuiGraphics graphics, ResourceLocation texture, int x, int y, int width, int height, int rgb) {
-        blitTintedTextureAlpha(graphics, texture, x, y, width, height, rgb, 1.0F);
-    }
-
     public static void blitTintedTextureAlpha(GuiGraphics graphics, ResourceLocation texture, int x, int y,
                                               int width, int height, int rgb, float alpha) {
         float clamped = Math.max(0.0F, Math.min(1.0F, alpha));
@@ -117,16 +122,11 @@ public final class GuiCompat {
         //?}
     }
 
-    public static void blitVanillaTab(GuiGraphics graphics, boolean isTop, boolean isSelected, int column, int x, int y) {
-        blitVanillaTabTintedAlpha(graphics, isTop, isSelected, column, x, y, 0xFFFFFF, 1.0F);
+    public static void blitVanillaTab(GuiGraphics graphics, CreativeModeTab.Row row, TabState state, int column, int x, int y) {
+        blitVanillaTabTintedAlpha(graphics, row, state, column, x, y, 0xFFFFFF, 1.0F);
     }
 
-    public static void blitVanillaTabAlpha(GuiGraphics graphics, boolean isTop, boolean isSelected,
-                                           int column, int x, int y, float alpha) {
-        blitVanillaTabTintedAlpha(graphics, isTop, isSelected, column, x, y, 0xFFFFFF, alpha);
-    }
-
-    public static void blitVanillaTabTintedAlpha(GuiGraphics graphics, boolean isTop, boolean isSelected,
+    public static void blitVanillaTabTintedAlpha(GuiGraphics graphics, CreativeModeTab.Row row, TabState state,
                                                  int column, int x, int y, int rgb, float alpha) {
         float clamped = Math.max(0.0F, Math.min(1.0F, alpha));
         if (clamped <= 0.005F) {
@@ -134,15 +134,11 @@ public final class GuiCompat {
         }
         int col = Math.max(0, Math.min(6, column));
         //? if >=26.1 {
-        /*ResourceLocation sprite = isTop
-                ? (isSelected ? SELECTED_TOP[col] : UNSELECTED_TOP[col])
-                : (isSelected ? SELECTED_BOTTOM[col] : UNSELECTED_BOTTOM[col]);
+        /*ResourceLocation sprite = vanillaTabSprites(row, state)[col];
         int argb = (Math.round(clamped * 255.0F) << 24) | (rgb & 0xFFFFFF);
         graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, 26, 32, argb);
         *///?} elif >=1.20.2 {
-        ResourceLocation sprite = isTop
-                ? (isSelected ? SELECTED_TOP[col] : UNSELECTED_TOP[col])
-                : (isSelected ? SELECTED_BOTTOM[col] : UNSELECTED_BOTTOM[col]);
+        ResourceLocation sprite = vanillaTabSprites(row, state)[col];
         float r = ((rgb >> 16) & 0xFF) / 255.0F;
         float g = ((rgb >> 8) & 0xFF) / 255.0F;
         float b = (rgb & 0xFF) / 255.0F;
@@ -153,10 +149,10 @@ public final class GuiCompat {
         //?} else {
         /*int u = col * 26;
         int v = 0;
-        if (isSelected) {
+        if (state.isSelected()) {
             v += 32;
         }
-        if (!isTop) {
+        if (row == CreativeModeTab.Row.BOTTOM) {
             v += 64;
         }
         float r = ((rgb >> 16) & 0xFF) / 255.0F;
@@ -233,20 +229,20 @@ public final class GuiCompat {
         //?}
     }
 
-    public static void drawCategoryChevron(GuiGraphics graphics, int x, int y, boolean collapsed, int color) {
-        if (collapsed) {
-            graphics.fill(x + 1, y - 1, x + 2, y, color);
-            graphics.fill(x + 2, y, x + 3, y + 1, color);
-            graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
-            graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
-            graphics.fill(x + 1, y + 3, x + 2, y + 4, color);
-        } else {
-            graphics.fill(x, y, x + 1, y + 1, color);
-            graphics.fill(x + 4, y, x + 5, y + 1, color);
-            graphics.fill(x + 1, y + 1, x + 2, y + 2, color);
-            graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
-            graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
-        }
+    public static void drawCollapsedChevron(GuiGraphics graphics, int x, int y, int color) {
+        graphics.fill(x + 1, y - 1, x + 2, y, color);
+        graphics.fill(x + 2, y, x + 3, y + 1, color);
+        graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
+        graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
+        graphics.fill(x + 1, y + 3, x + 2, y + 4, color);
+    }
+
+    public static void drawExpandedChevron(GuiGraphics graphics, int x, int y, int color) {
+        graphics.fill(x, y, x + 1, y + 1, color);
+        graphics.fill(x + 4, y, x + 5, y + 1, color);
+        graphics.fill(x + 1, y + 1, x + 2, y + 2, color);
+        graphics.fill(x + 3, y + 1, x + 4, y + 2, color);
+        graphics.fill(x + 2, y + 2, x + 3, y + 3, color);
     }
 
     public static ResourceLocation creativeTabBackground(CreativeModeTab tab) {

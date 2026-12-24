@@ -2,7 +2,9 @@
 build/
 run/
 versions/*/build/
-.idea/
+.idea/*
+!.idea/inspectionProfiles/
+!.idea/inspectionProfiles/**
 *.iml
 .env
 out/

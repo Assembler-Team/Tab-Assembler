@@ -19,10 +19,12 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -32,8 +34,7 @@ public final class PickerTabGroups {
     private static final int SELECTED_BORDER = 0xFFFFFFFF;
     private static final int HOVER_BORDER = 0x80FFFFFF;
 
-    private static @Nullable String lastOpenItemGroupId;
-    private static @Nullable String lastOpenBlockGroupId;
+    private static final Map<Kind, String> LAST_OPEN_GROUP_IDS = new EnumMap<>(Kind.class);
     private static final Map<String, ResourceLocation> LAST_ITEM_TAB_PER_GROUP = new HashMap<>();
     private static final Map<String, ResourceLocation> LAST_BLOCK_TAB_PER_GROUP = new HashMap<>();
 
@@ -45,49 +46,54 @@ public final class PickerTabGroups {
         public int preferredTabIndex(Map<String, ResourceLocation> lastTabByGroup) {
             ResourceLocation rememberedId = lastTabByGroup.get(group.id());
             if (rememberedId != null) {
-                CreativeModeTab remembered = RegistryCompat.getTab(rememberedId);
-                if (remembered != null) {
-                    int pos = creativeTabs.indexOf(remembered);
-                    if (pos >= 0) {
-                        return tabIndices.get(pos);
-                    }
+                Optional<Integer> remembered = RegistryCompat.getTab(rememberedId).flatMap(this::indexOfTab);
+                if (remembered.isPresent()) {
+                    return remembered.get();
                 }
             }
-            CreativeModeTab managerPreferred = TabGroupManager.get().preferredTabForGroup(group);
-            if (managerPreferred != null) {
-                int pos = creativeTabs.indexOf(managerPreferred);
-                if (pos >= 0) {
-                    return tabIndices.get(pos);
-                }
-            }
-            return tabIndices.get(0);
+            return TabGroupManager.get().preferredTabForGroup(group)
+                    .flatMap(this::indexOfTab)
+                    .orElseGet(() -> tabIndices.get(0));
         }
 
-        public @Nullable CreativeModeTab creativeTabForIndex(int tabIndex) {
+        private Optional<Integer> indexOfTab(CreativeModeTab tab) {
+            int pos = creativeTabs.indexOf(tab);
+            return pos >= 0 ? Optional.of(tabIndices.get(pos)) : Optional.empty();
+        }
+
+        public Optional<CreativeModeTab> creativeTabForIndex(int tabIndex) {
             int pos = tabIndices.indexOf(tabIndex);
-            return pos >= 0 ? creativeTabs.get(pos) : null;
+            return pos >= 0 ? Optional.of(creativeTabs.get(pos)) : Optional.empty();
         }
     }
 
-    private final boolean blocks;
+    /**
+     * What the picker is choosing. Each kind has its own tab bar and remembers its own folders.
+     */
+    public enum Kind {
+        ITEMS,
+        BLOCKS
+    }
+
+    private final Kind kind;
     private final List<Folder> folders;
     private final List<Integer> ungroupedTabIndices;
     private final int otherBlocksTabIndex;
     private final int inventoryTabIndex;
     private @Nullable Folder openFolder;
 
-    private PickerTabGroups(boolean blocks, List<Folder> folders, List<Integer> ungroupedTabIndices,
+    private PickerTabGroups(Kind kind, List<Folder> folders, List<Integer> ungroupedTabIndices,
                             int otherBlocksTabIndex, int inventoryTabIndex) {
-        this.blocks = blocks;
+        this.kind = kind;
         this.folders = folders;
         this.ungroupedTabIndices = ungroupedTabIndices;
         this.otherBlocksTabIndex = otherBlocksTabIndex;
         this.inventoryTabIndex = inventoryTabIndex;
     }
 
-    public static @Nullable PickerTabGroups build(boolean blocks, Predicate<ItemStack> filter, int nativeTabCount) {
+    public static Optional<PickerTabGroups> build(Kind kind, Predicate<ItemStack> filter, int nativeTabCount) {
         if (nativeTabCount < 2) {
-            return null;
+            return Optional.empty();
         }
 
         Map<CreativeModeTab, Integer> tabIndexByCreative = new IdentityHashMap<>();
@@ -108,13 +114,13 @@ public final class PickerTabGroups {
             }
         }
 
-        int otherBlocksIdx = blocks ? nextIndex++ : -1;
+        int otherBlocksIdx = kind == Kind.BLOCKS ? nextIndex++ : -1;
         int inventoryIdx = nextIndex++;
 
         if (nextIndex != nativeTabCount) {
             TabAssembler.LOGGER.warn("Tab count mismatch in ItemPickerScreen (expected {}, actual {}); using default tab bar",
                     nextIndex, nativeTabCount);
-            return null;
+            return Optional.empty();
         }
 
         TabGroupManager manager = TabGroupManager.get();
@@ -126,7 +132,7 @@ public final class PickerTabGroups {
             List<CreativeModeTab> groupCreatives = new ArrayList<>();
             List<Integer> groupIndices = new ArrayList<>();
             for (ResourceLocation tabId : group.tabs()) {
-                CreativeModeTab creative = RegistryCompat.getTab(tabId);
+                CreativeModeTab creative = RegistryCompat.getTab(tabId).orElse(null);
                 if (creative == null) {
                     continue;
                 }
@@ -152,28 +158,29 @@ public final class PickerTabGroups {
             }
         }
 
-        return new PickerTabGroups(blocks, List.copyOf(folders), List.copyOf(ungrouped), otherBlocksIdx, inventoryIdx);
+        return Optional.of(new PickerTabGroups(kind, List.copyOf(folders), List.copyOf(ungrouped),
+                otherBlocksIdx, inventoryIdx));
     }
 
     public void restoreOpenFolder(int currentTab) {
         if (currentTab == 0 || currentTab == otherBlocksTabIndex || currentTab == inventoryTabIndex) {
             openFolder = null;
-            setLastOpenGroupId(null);
+            clearLastOpenGroupId();
             return;
         }
-        String lastId = lastOpenGroupId();
-        if (lastId == null) {
+        Optional<String> lastId = lastOpenGroupId();
+        if (lastId.isEmpty()) {
             openFolder = null;
             return;
         }
         for (Folder folder : folders) {
-            if (folder.group().id().equals(lastId)) {
+            if (folder.group().id().equals(lastId.get())) {
                 openFolder = folder;
                 return;
             }
         }
         openFolder = null;
-        setLastOpenGroupId(null);
+        clearLastOpenGroupId();
     }
 
     public int visibleBarCount() {
@@ -195,12 +202,10 @@ public final class PickerTabGroups {
             return;
         }
         for (Folder folder : folders) {
-            CreativeModeTab creative = folder.creativeTabForIndex(tabIndex);
-            if (creative != null) {
-                ResourceLocation tabId = RegistryCompat.getTabId(creative);
-                if (tabId != null) {
-                    lastTabMap().put(folder.group().id(), tabId);
-                }
+            Optional<CreativeModeTab> creative = folder.creativeTabForIndex(tabIndex);
+            if (creative.isPresent()) {
+                RegistryCompat.getTabId(creative.get())
+                        .ifPresent(tabId -> lastTabMap().put(folder.group().id(), tabId));
                 return;
             }
         }
@@ -338,7 +343,7 @@ public final class PickerTabGroups {
         if (clicked) {
             deferAction.accept(() -> {
                 openFolder = null;
-                setLastOpenGroupId(null);
+                clearLastOpenGroupId();
             });
         }
 
@@ -352,19 +357,19 @@ public final class PickerTabGroups {
         drawList.addRectFilled(x + slot, y, x + slot + unit, y + slot, color);
     }
 
-    private @Nullable String lastOpenGroupId() {
-        return blocks ? lastOpenBlockGroupId : lastOpenItemGroupId;
+    private Optional<String> lastOpenGroupId() {
+        return Optional.ofNullable(LAST_OPEN_GROUP_IDS.get(kind));
     }
 
-    private void setLastOpenGroupId(@Nullable String groupId) {
-        if (blocks) {
-            lastOpenBlockGroupId = groupId;
-        } else {
-            lastOpenItemGroupId = groupId;
-        }
+    private void setLastOpenGroupId(String groupId) {
+        LAST_OPEN_GROUP_IDS.put(kind, groupId);
+    }
+
+    private void clearLastOpenGroupId() {
+        LAST_OPEN_GROUP_IDS.remove(kind);
     }
 
     private Map<String, ResourceLocation> lastTabMap() {
-        return blocks ? LAST_BLOCK_TAB_PER_GROUP : LAST_ITEM_TAB_PER_GROUP;
+        return kind == Kind.BLOCKS ? LAST_BLOCK_TAB_PER_GROUP : LAST_ITEM_TAB_PER_GROUP;
     }
 }

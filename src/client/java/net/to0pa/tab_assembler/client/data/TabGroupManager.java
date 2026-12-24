@@ -18,7 +18,6 @@ import net.fabricmc.fabric.impl.itemgroup.FabricItemGroupImpl;
 *///?}
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -26,6 +25,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -72,23 +72,23 @@ public final class TabGroupManager {
     public void ensureLoaded() {
         if (!initialized) {
             initialized = true;
-            TabGroupConfig loaded = TabGroupConfig.load();
+            Optional<TabGroupConfig> loaded = TabGroupConfig.load();
             groups.clear();
             hiddenTabs.clear();
             customTabs.clear();
-            if (loaded != null) {
-                this.animations = loaded.animations();
-                this.soberTabs = loaded.soberTabs();
-                this.recognitionAlgorithm = loaded.recognitionAlgorithm();
-                this.hiddenTabs.addAll(loaded.hiddenTabs());
-                for (CustomTab ct : loaded.customTabs()) {
-                    this.customTabs.add(ct.copy());
+            loaded.ifPresent(config -> {
+                this.animations = config.animations();
+                this.soberTabs = config.soberTabs();
+                this.recognitionAlgorithm = config.recognitionAlgorithm();
+                this.hiddenTabs.addAll(config.hiddenTabs());
+                for (CustomTab customTab : config.customTabs()) {
+                    this.customTabs.add(customTab.copy());
                 }
-            }
+            });
             rebuildRuntimeCustomTabs();
-            if (loaded != null && !loaded.groups().isEmpty()) {
-                for (TabGroup g : loaded.groups()) {
-                    groups.add(g.copy());
+            if (loaded.isPresent() && !loaded.get().groups().isEmpty()) {
+                for (TabGroup group : loaded.get().groups()) {
+                    groups.add(group.copy());
                 }
             } else {
                 groups.addAll(createDefaultGroups(Map.of()));
@@ -120,9 +120,7 @@ public final class TabGroupManager {
                 }
                 groups.clear();
                 groups.addAll(createDefaultGroups(resolved));
-                if (openGroupId != null && findGroup(openGroupId) == null) {
-                    openGroupId = null;
-                }
+                closeMissingOpenGroup();
                 groupPage = 0;
                 tabPage = 0;
                 save();
@@ -150,10 +148,10 @@ public final class TabGroupManager {
             if (isSpecialTab(tab)) {
                 continue;
             }
-            ResourceLocation id = RegistryCompat.getTabId(tab);
-            if (id != null && !"minecraft".equals(id.getNamespace())) {
-                modIds.add(id.getNamespace());
-            }
+            RegistryCompat.getTabId(tab)
+                    .map(ResourceLocation::getNamespace)
+                    .filter(namespace -> !"minecraft".equals(namespace))
+                    .ifPresent(modIds::add);
         }
         return modIds;
     }
@@ -161,10 +159,7 @@ public final class TabGroupManager {
     public List<TabGroup> createDefaultGroups() {
         Map<String, ModrinthTagResolver.ModrinthProjectTags> cached = new HashMap<>();
         for (String modId : collectNonVanillaModIds()) {
-            ModrinthTagResolver.ModrinthProjectTags tags = ModrinthTagResolver.cached(modId);
-            if (tags != null) {
-                cached.put(modId, tags);
-            }
+            ModrinthTagResolver.cached(modId).ifPresent(tags -> cached.put(modId, tags));
         }
         return createDefaultGroups(cached);
     }
@@ -179,10 +174,11 @@ public final class TabGroupManager {
             if (isSpecialTab(tab)) {
                 continue;
             }
-            ResourceLocation id = RegistryCompat.getTabId(tab);
-            if (id == null) {
+            Optional<ResourceLocation> tabId = RegistryCompat.getTabId(tab);
+            if (tabId.isEmpty()) {
                 continue;
             }
+            ResourceLocation id = tabId.get();
             if ("minecraft".equals(id.getNamespace())) {
                 vanillaTabs.add(id);
             } else {
@@ -198,11 +194,10 @@ public final class TabGroupManager {
         for (CreativeModeTab tab : modTabs) {
             ResourceLocation id = modTabIds.get(tab);
             ModFileLocator.ModMeta meta = metaCache.getOrDefault(id.getNamespace(), ModFileLocator.ModMeta.empty(id.getNamespace()));
-            ModEcosystem eco = ModEcosystem.detect(id.getNamespace(), meta, tab.getDisplayName().getString());
-            if (eco != null) {
-                ecosystemCandidates.computeIfAbsent(eco, k -> new ArrayList<>()).add(id);
-                tabToEcosystem.put(id, eco);
-            }
+            ModEcosystem.detect(id.getNamespace(), meta, tab.getDisplayName().getString()).ifPresent(ecosystem -> {
+                ecosystemCandidates.computeIfAbsent(ecosystem, key -> new ArrayList<>()).add(id);
+                tabToEcosystem.put(id, ecosystem);
+            });
         }
 
         Set<ModEcosystem> activeEcosystems = new HashSet<>();
@@ -217,22 +212,22 @@ public final class TabGroupManager {
         List<ResourceLocation> miscTabs = new ArrayList<>();
         for (CreativeModeTab tab : modTabs) {
             ResourceLocation id = modTabIds.get(tab);
-            ModEcosystem eco = tabToEcosystem.get(id);
-            if (eco != null && activeEcosystems.contains(eco)) {
+            ModEcosystem ecosystem = tabToEcosystem.get(id);
+            if (ecosystem != null && activeEcosystems.contains(ecosystem)) {
                 continue;
             }
-            ModrinthCategory category;
+            Optional<ModrinthCategory> category;
             if (recognitionAlgorithm == RecognitionAlgorithm.MODRINTH) {
-                category = ModrinthCategory.pickBest(modrinthTags.get(id.getNamespace()));
+                category = ModrinthCategory.pickBest(modrinthTags.getOrDefault(id.getNamespace(),
+                        ModrinthTagResolver.ModrinthProjectTags.EMPTY));
             } else {
                 ModFileLocator.ModMeta meta = metaCache.getOrDefault(id.getNamespace(), ModFileLocator.ModMeta.empty(id.getNamespace()));
-                category = NaiveBayesTabClassifier.classify(tab, id, meta, null);
+                category = NaiveBayesTabClassifier.classify(tab, id, meta,
+                        ModrinthTagResolver.ModrinthProjectTags.EMPTY);
             }
-            if (category != null) {
-                classifiedTabs.computeIfAbsent(category, k -> new ArrayList<>()).add(id);
-            } else {
-                miscTabs.add(id);
-            }
+            category.map(found -> classifiedTabs.computeIfAbsent(found, key -> new ArrayList<>()))
+                    .orElse(miscTabs)
+                    .add(id);
         }
 
         String vanillaName = I18n.exists("tab_assembler.group.vanilla")
@@ -247,11 +242,11 @@ public final class TabGroupManager {
                 TabGroup.DEFAULT_VANILLA_COLOR, vanillaTabs));
 
         // Popular mod ecosystem groups (only created when matched)
-        for (ModEcosystem eco : ModEcosystem.values()) {
-            if (activeEcosystems.contains(eco)) {
-                List<ResourceLocation> tabs = ecosystemCandidates.get(eco);
+        for (ModEcosystem ecosystem : ModEcosystem.values()) {
+            if (activeEcosystems.contains(ecosystem)) {
+                List<ResourceLocation> tabs = ecosystemCandidates.get(ecosystem);
                 if (tabs != null && !tabs.isEmpty()) {
-                    defaults.add(eco.createGroup(tabs));
+                    defaults.add(ecosystem.createGroup(tabs));
                 }
             }
         }
@@ -313,20 +308,20 @@ public final class TabGroupManager {
             }
         }
 
-        TabGroup vanillaGroup = findGroup(VANILLA_GROUP_ID);
-        TabGroup miscGroup = findGroup(MISC_GROUP_ID);
-        TabGroup fallbackGroup = miscGroup != null ? miscGroup : groups.get(groups.size() - 1);
+        TabGroup fallbackGroup = findGroup(MISC_GROUP_ID).orElseGet(() -> groups.get(groups.size() - 1));
+        TabGroup vanillaGroup = findGroup(VANILLA_GROUP_ID).orElse(fallbackGroup);
 
         // Any newly installed mod tab goes to Misc by default
         for (CreativeModeTab tab : CreativeModeTabs.allTabs()) {
             if (isSpecialTab(tab)) {
                 continue;
             }
-            ResourceLocation id = RegistryCompat.getTabId(tab);
-            if (id == null || assigned.contains(id)) {
+            Optional<ResourceLocation> tabId = RegistryCompat.getTabId(tab);
+            if (tabId.isEmpty() || assigned.contains(tabId.get())) {
                 continue;
             }
-            if ("minecraft".equals(id.getNamespace()) && vanillaGroup != null) {
+            ResourceLocation id = tabId.get();
+            if ("minecraft".equals(id.getNamespace())) {
                 vanillaGroup.tabs().add(id);
             } else {
                 fallbackGroup.tabs().add(id);
@@ -400,7 +395,7 @@ public final class TabGroupManager {
                 || !def.entries().get(entryIndex).isCategory()) {
             return false;
         }
-        Set<Integer> collapsed = collapsedCustomCategories.computeIfAbsent(def.id(), k -> new HashSet<>());
+        Set<Integer> collapsed = collapsedCustomCategories.computeIfAbsent(def.id(), key -> new HashSet<>());
         if (!collapsed.add(entryIndex)) {
             collapsed.remove(entryIndex);
         }
@@ -410,40 +405,35 @@ public final class TabGroupManager {
         return true;
     }
 
-    public @Nullable CreativeModeTab findCustomTab(ResourceLocation id) {
-        return runtimeCustomTabs.get(id);
+    public Optional<CreativeModeTab> findCustomTab(ResourceLocation id) {
+        return Optional.ofNullable(runtimeCustomTabs.get(id));
     }
 
-    public @Nullable ResourceLocation findCustomTabId(CreativeModeTab tab) {
-        return runtimeCustomTabIds.get(tab);
-    }
-
-    public Collection<CreativeModeTab> allRuntimeCustomTabs() {
-        ensureLoaded();
-        return runtimeCustomTabs.values();
+    public Optional<ResourceLocation> findCustomTabId(CreativeModeTab tab) {
+        return Optional.ofNullable(runtimeCustomTabIds.get(tab));
     }
 
     public List<CustomTab> copyCustomTabsForEditing() {
         ensureLoaded();
         List<CustomTab> copy = new ArrayList<>(customTabs.size());
-        for (CustomTab ct : customTabs) {
-            copy.add(ct.copy());
+        for (CustomTab customTab : customTabs) {
+            copy.add(customTab.copy());
         }
         return copy;
     }
 
     public ResourceLocation nextUniqueCustomTabId(List<CustomTab> currentCustomTabs) {
         Set<ResourceLocation> used = new HashSet<>();
-        for (CustomTab ct : currentCustomTabs) {
-            used.add(ct.id());
+        for (CustomTab customTab : currentCustomTabs) {
+            used.add(customTab.id());
         }
-        int n = 1;
+        int number = 1;
         while (true) {
-            ResourceLocation candidate = TabAssembler.id("custom_" + n);
+            ResourceLocation candidate = TabAssembler.id("custom_" + number);
             if (!used.contains(candidate)) {
                 return candidate;
             }
-            n++;
+            number++;
         }
     }
 
@@ -461,11 +451,6 @@ public final class TabGroupManager {
         return copy;
     }
 
-    public List<ResourceLocation> hiddenTabs() {
-        ensureLoaded();
-        return hiddenTabs;
-    }
-
     public List<ResourceLocation> copyHiddenTabsForEditing() {
         ensureLoaded();
         return new ArrayList<>(hiddenTabs);
@@ -475,8 +460,7 @@ public final class TabGroupManager {
         if (isSpecialTab(tab)) {
             return false;
         }
-        ResourceLocation id = RegistryCompat.getTabId(tab);
-        return id != null && isTabHidden(id);
+        return RegistryCompat.getTabId(tab).filter(this::isTabHidden).isPresent();
     }
 
     public boolean isTabHidden(ResourceLocation tabId) {
@@ -484,22 +468,22 @@ public final class TabGroupManager {
         return hiddenTabs.contains(tabId);
     }
 
-    public @Nullable CreativeModeTab firstVisibleTab() {
+    public Optional<CreativeModeTab> firstVisibleTab() {
         for (TabGroup group : groups()) {
-            CreativeModeTab preferred = preferredTabForGroup(group);
-            if (preferred != null) {
+            Optional<CreativeModeTab> preferred = preferredTabForGroup(group);
+            if (preferred.isPresent()) {
                 return preferred;
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     public void applyEditedGroups(List<TabGroup> edited, List<ResourceLocation> editedHidden,
                                   List<CustomTab> editedCustomTabs) {
         userEdited = true;
         customTabs.clear();
-        for (CustomTab ct : editedCustomTabs) {
-            customTabs.add(ct.copy());
+        for (CustomTab customTab : editedCustomTabs) {
+            customTabs.add(customTab.copy());
         }
         rebuildRuntimeCustomTabs();
 
@@ -514,9 +498,7 @@ public final class TabGroupManager {
         hiddenTabs.addAll(editedHidden);
         initialized = true;
         reconcileWithActiveTabs();
-        if (openGroupId != null && findGroup(openGroupId) == null) {
-            openGroupId = null;
-        }
+        closeMissingOpenGroup();
         groupPage = 0;
         tabPage = 0;
         save();
@@ -572,26 +554,26 @@ public final class TabGroupManager {
         }
     }
 
-    public @Nullable TabGroup findGroup(String id) {
+    public Optional<TabGroup> findGroup(String id) {
         for (TabGroup group : groups) {
             if (group.id().equals(id)) {
-                return group;
+                return Optional.of(group);
             }
         }
-        return null;
+        return Optional.empty();
     }
 
-    public @Nullable TabGroup findGroupContaining(CreativeModeTab tab) {
-        ResourceLocation id = RegistryCompat.getTabId(tab);
-        if (id == null) {
-            return null;
+    public Optional<TabGroup> findGroupContaining(CreativeModeTab tab) {
+        Optional<ResourceLocation> id = RegistryCompat.getTabId(tab);
+        if (id.isEmpty()) {
+            return Optional.empty();
         }
         for (TabGroup group : groups()) {
-            if (group.tabs().contains(id)) {
-                return group;
+            if (group.tabs().contains(id.get())) {
+                return Optional.of(group);
             }
         }
-        return null;
+        return Optional.empty();
     }
 
     public List<CreativeModeTab> visibleTabsInGroup(TabGroup group) {
@@ -600,37 +582,26 @@ public final class TabGroupManager {
         activeSet.addAll(runtimeCustomTabs.values());
         List<CreativeModeTab> result = new ArrayList<>();
         for (ResourceLocation tabId : group.tabs()) {
-            CreativeModeTab tab = RegistryCompat.getTab(tabId);
-            if (tab != null && !isSpecialTab(tab) && activeSet.contains(tab)) {
-                result.add(tab);
-            }
+            RegistryCompat.getTab(tabId)
+                    .filter(tab -> !isSpecialTab(tab) && activeSet.contains(tab))
+                    .ifPresent(result::add);
         }
         return result;
     }
 
-    public List<CreativeModeTab> specialTabs() {
-        List<CreativeModeTab> result = new ArrayList<>();
-        for (CreativeModeTab tab : CreativeModeTabs.tabs()) {
-            if (isSpecialTab(tab)) {
-                result.add(tab);
-            }
-        }
-        return result;
+    public Optional<TabGroup> openGroup() {
+        closeMissingOpenGroup();
+        return openGroupId == null ? Optional.empty() : findGroup(openGroupId);
     }
 
-    public @Nullable TabGroup openGroup() {
-        if (openGroupId == null) {
-            return null;
-        }
-        TabGroup group = findGroup(openGroupId);
-        if (group == null) {
+    private void closeMissingOpenGroup() {
+        if (openGroupId != null && findGroup(openGroupId).isEmpty()) {
             openGroupId = null;
         }
-        return group;
     }
 
-    public void openGroup(@Nullable TabGroup group) {
-        this.openGroupId = group == null ? null : group.id();
+    public void openGroup(TabGroup group) {
+        this.openGroupId = group.id();
         this.tabPage = 0;
     }
 
@@ -643,29 +614,16 @@ public final class TabGroupManager {
         if (isSpecialTab(tab)) {
             return;
         }
-        ResourceLocation tabId = RegistryCompat.getTabId(tab);
-        if (tabId == null) {
-            return;
-        }
-        TabGroup owner = findGroupContaining(tab);
-        if (owner != null) {
-            lastTabPerGroup.put(owner.id(), tabId);
-        }
+        RegistryCompat.getTabId(tab).ifPresent(tabId ->
+                findGroupContaining(tab).ifPresent(owner -> lastTabPerGroup.put(owner.id(), tabId)));
     }
 
-    public @Nullable CreativeModeTab preferredTabForGroup(TabGroup group) {
+    public Optional<CreativeModeTab> preferredTabForGroup(TabGroup group) {
         List<CreativeModeTab> visible = visibleTabsInGroup(group);
-        if (visible.isEmpty()) {
-            return null;
-        }
-        ResourceLocation lastId = lastTabPerGroup.get(group.id());
-        if (lastId != null) {
-            CreativeModeTab lastTab = RegistryCompat.getTab(lastId);
-            if (lastTab != null && visible.contains(lastTab)) {
-                return lastTab;
-            }
-        }
-        return visible.get(0);
+        return Optional.ofNullable(lastTabPerGroup.get(group.id()))
+                .flatMap(RegistryCompat::getTab)
+                .filter(visible::contains)
+                .or(() -> visible.stream().findFirst());
     }
 
     public int groupPage() {
@@ -686,13 +644,13 @@ public final class TabGroupManager {
 
     public String nextUniqueGroupId(List<TabGroup> currentGroups) {
         Set<String> used = new HashSet<>();
-        for (TabGroup g : currentGroups) {
-            used.add(g.id());
+        for (TabGroup group : currentGroups) {
+            used.add(group.id());
         }
-        int n = 1;
-        while (used.contains("group_" + n)) {
-            n++;
+        int number = 1;
+        while (used.contains("group_" + number)) {
+            number++;
         }
-        return "group_" + n;
+        return "group_" + number;
     }
 }
