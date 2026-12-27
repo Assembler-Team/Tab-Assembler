@@ -53,11 +53,11 @@ src/client/java/net/to0pa/tab_assembler/client/
     ui/                      the ImGui editor screens, and groups in Assembler Core's item picker
     mixin/                   all mixins
     impl/fabric/             Fabric entrypoint
-src/main/resources/          mod metadata, language files and textures
+src/main/resources/          language files and textures
 versions/<mc>-<loader>/      one Stonecutter subproject per version+loader, with its generated sources
 ```
 
-Metadata files use `${id}`, `${version}`, `${name}` and similar, expanded by `processResources` in each `build.<loader>.gradle.kts` from `stonecutter.properties.toml`. Don't repeat those values elsewhere: read the version at runtime with `ModFileLocator.modVersion`.
+`fabric.mod.json`, `neoforge.mods.toml` and `mods.toml` are generated from the `modAssembler` block in each `build.<loader>.gradle.kts`, using values from `stonecutter.properties.toml`. Don't repeat those values elsewhere: read the version at runtime with `ModFileLocator.modVersion`.
 
 ### Stonecutter
 
@@ -71,7 +71,7 @@ The project is maintained with [Stonecutter](https://stonecutter.kikugie.dev/wik
     - `creative/GuiCompat` for drawing.
 - Write the **modern** vanilla name where `stonecutter.gradle.kts` has a replacement for it (`ResourceLocation.fromNamespaceAndPath`, for example); the build rewrites it for the other versions.
 - Check the vanilla sources of each version you touch rather than assuming that similarly named methods behave the same.
-- Fabric entrypoints are annotated `@Entrypoint("client")`; fletching-table injects them into `fabric.mod.json` at build time, so don't add an `entrypoints` block to the json. Forge/NeoForge entrypoints are `@Mod` classes.
+- Fabric entrypoints are annotated `@Entrypoint("client")`; fletching-table injects them into `fabric.mod.json` at build time, so don't add `entrypoint(...)` calls to the `modAssembler` block, which generates that file. Forge/NeoForge entrypoints are `@Mod` classes.
 - The mod is client-only, and must not require anything on the server. Classes in `src/main` may only touch client classes behind a client check, as `TabAssemblerForge` does.
 - New features should work on every supported version and loader. If one can't support a feature, say so in the PR.
 

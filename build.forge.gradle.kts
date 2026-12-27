@@ -5,6 +5,7 @@ plugins {
     id("net.neoforged.moddev.legacyforge")
     id("me.modmuss50.mod-publish-plugin")
     `maven-publish`
+    id("com.macuguita.mod-assembler")
     alias(ft.plugins.default)
 }
 
@@ -58,6 +59,25 @@ mixin {
     config("tab_assembler.client.mixins.json")
 }
 
+modAssembler {
+    modId = sc.properties["mod.id"]
+    name = sc.properties["mod.name"]
+    version = sc.properties["mod.version"]
+    description = sc.properties["mod.description"]
+    license(sc.properties["mod.license"])
+    icon = "assets/tab_assembler/icon.png"
+    author("To0pa", mapOf("homepage" to "https://to0pa.net/"))
+    author("macuguita", mapOf("homepage" to "https://macuguita.com/"))
+
+    forge {
+        loaderVersion = sc.properties["mod.loader_range"]
+        displayTest = "IGNORE_ALL_VERSION"
+        depends("forge", sc.properties["mod.loader_range"]) { clientOnly() }
+        depends("minecraft", sc.properties["mod.mc_compat"]) { clientOnly() }
+        depends("assembler_core", "[1.0.1,)") { clientOnly() }
+    }
+}
+
 fletchingTable {
     mixins.configure(sourceSets.main) {
         mixin("tab_assembler.client.mixins.json", "client") { env("CLIENT") }
@@ -94,17 +114,11 @@ tasks {
         }
 
         val props = buildMap {
-            register("id", "mod.id")
             register("name", "mod.name")
-            register("version", "mod.version")
-            register("description", "mod.description")
-            register("license", "mod.license")
-            register("loader_range", "mod.loader_range")
-            register("minecraft", "mod.mc_compat")
             register("pack_format", "mod.pack_format")
         }
 
-        filesMatching(listOf("META-INF/mods.toml", "pack.mcmeta")) { expand(props) }
+        filesMatching("pack.mcmeta") { expand(props) }
 
         val mixinJava = "JAVA_${requiredJava.majorVersion}"
         inputs.property("java", mixinJava)
@@ -113,13 +127,12 @@ tasks {
             filter { if (it.trim() == "{") """{ "refmap": "tab_assembler.refmap.json",""" else it }
         }
 
-        exclude("fabric.mod.json", "*.ct", "META-INF/neoforge.mods.toml")
+        exclude("*.ct")
     }
 
     jar {
         val licenseName = "${sc.properties["mod.name"]}_LICENSE.md"
         from(rootProject.file("LICENSE.md")) { rename { licenseName } }
-        manifest.attributes("MixinConfigs" to "tab_assembler.client.mixins.json")
     }
 
     named("createMinecraftArtifacts") {

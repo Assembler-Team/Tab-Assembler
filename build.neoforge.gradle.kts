@@ -5,6 +5,7 @@ plugins {
     id("net.neoforged.moddev")
     id("me.modmuss50.mod-publish-plugin")
     `maven-publish`
+    id("com.macuguita.mod-assembler")
     alias(ft.plugins.default)
     alias(ft.plugins.neoforge)
 }
@@ -50,6 +51,24 @@ neoForge {
     }
 }
 
+modAssembler {
+    modId = sc.properties["mod.id"]
+    name = sc.properties["mod.name"]
+    version = sc.properties["mod.version"]
+    description = sc.properties["mod.description"]
+    license(sc.properties["mod.license"])
+    icon = "assets/tab_assembler/icon.png"
+    author("To0pa", mapOf("homepage" to "https://to0pa.net/"))
+    author("macuguita", mapOf("homepage" to "https://macuguita.com/"))
+
+    neoForge {
+        loaderVersion = sc.properties["mod.loader_range"]
+        depends("neoforge", sc.properties["mod.neoforge_range"]) { clientOnly() }
+        depends("minecraft", sc.properties["mod.mc_compat"]) { clientOnly() }
+        depends("assembler_core", "[1.0.1,)") { clientOnly() }
+    }
+}
+
 fletchingTable {
     mixins.configure(sourceSets.main) {
         mixin("tab_assembler.client.mixins.json", "client") { env("CLIENT") }
@@ -71,31 +90,11 @@ java {
 
 tasks {
     processResources {
-        fun MutableMap<String, String>.register(key: String, property: String) {
-            val value: String = sc.properties[property]
-            inputs.property(key, value)
-            set(key, value)
-        }
-
-        val props = buildMap {
-            register("id", "mod.id")
-            register("name", "mod.name")
-            register("version", "mod.version")
-            register("description", "mod.description")
-            register("license", "mod.license")
-            register("loader_range", "mod.loader_range")
-            register("neoforge_range", "mod.neoforge_range")
-            register("minecraft", "mod.mc_compat")
-            register("pack_format", "mod.pack_format")
-        }
-
-        filesMatching("META-INF/neoforge.mods.toml") { expand(props) }
-
         val mixinJava = "JAVA_${requiredJava.majorVersion}"
         inputs.property("java", mixinJava)
         filesMatching("*.mixins.json") { expand("java" to mixinJava) }
 
-        exclude("fabric.mod.json", "*.ct", "META-INF/mods.toml", "pack.mcmeta")
+        exclude("*.ct", "pack.mcmeta")
     }
 
     jar {
