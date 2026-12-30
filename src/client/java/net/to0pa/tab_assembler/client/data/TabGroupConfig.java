@@ -23,13 +23,15 @@ import java.util.Optional;
 
 public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hiddenTabs,
                              List<CustomTab> customTabs, boolean animations, boolean soberTabs,
+                             boolean returnToGroupsOnOpen, boolean askToSortNewMods,
                              RecognitionAlgorithm recognitionAlgorithm) {
     private static final Gson GSON = new GsonBuilder()
             .setPrettyPrinting()
             .disableHtmlEscaping()
             .create();
 
-    private record Settings(boolean animations, boolean soberTabs, RecognitionAlgorithm recognitionAlgorithm) {
+    private record Settings(boolean animations, boolean soberTabs, boolean returnToGroupsOnOpen,
+                            boolean askToSortNewMods, RecognitionAlgorithm recognitionAlgorithm) {
         static final MapCodec<Settings> MAP_CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
                 Codec.BOOL.optionalFieldOf("animations")
                         .xmap(opt -> opt.orElse(true), Optional::of)
@@ -37,6 +39,12 @@ public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hidde
                 Codec.BOOL.optionalFieldOf("sober_tabs")
                         .xmap(opt -> opt.orElse(false), Optional::of)
                         .forGetter(Settings::soberTabs),
+                Codec.BOOL.optionalFieldOf("return_to_groups_on_open")
+                        .xmap(opt -> opt.orElse(false), Optional::of)
+                        .forGetter(Settings::returnToGroupsOnOpen),
+                Codec.BOOL.optionalFieldOf("ask_to_sort_new_mods")
+                        .xmap(opt -> opt.orElse(true), Optional::of)
+                        .forGetter(Settings::askToSortNewMods),
                 RecognitionAlgorithm.CODEC.optionalFieldOf("recognition_algorithm")
                         .xmap(opt -> opt.orElse(RecognitionAlgorithm.NAIVE_BAYES), Optional::of)
                         .forGetter(Settings::recognitionAlgorithm)
@@ -55,10 +63,11 @@ public record TabGroupConfig(List<TabGroup> groups, List<ResourceLocation> hidde
                     .xmap(opt -> opt.orElse(List.of()), Optional::of)
                     .forGetter(TabGroupConfig::customTabs)
     ).apply(instance, (settings, groups, hiddenTabs, customTabs) -> new TabGroupConfig(groups, hiddenTabs, customTabs,
-            settings.animations(), settings.soberTabs(), settings.recognitionAlgorithm())));
+            settings.animations(), settings.soberTabs(), settings.returnToGroupsOnOpen(),
+            settings.askToSortNewMods(), settings.recognitionAlgorithm())));
 
     private Settings settings() {
-        return new Settings(animations, soberTabs, recognitionAlgorithm);
+        return new Settings(animations, soberTabs, returnToGroupsOnOpen, askToSortNewMods, recognitionAlgorithm);
     }
 
     public static Path configPath() {

@@ -12,5 +12,11 @@ public interface CreativeScrollView {
 
     int tab_assembler$scrollPixelOffset();
 
+    int tab_assembler$scrollBaseRow();
+
+    int tab_assembler$leftPos();
+
+    int tab_assembler$topPos();
+
     void tab_assembler$renderPeekingScrollRow(GuiGraphics graphics);
 }

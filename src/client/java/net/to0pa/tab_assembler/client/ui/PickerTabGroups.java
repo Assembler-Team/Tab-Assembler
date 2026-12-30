@@ -163,7 +163,8 @@ public final class PickerTabGroups {
     }
 
     public void restoreOpenFolder(int currentTab) {
-        if (currentTab == 0 || currentTab == otherBlocksTabIndex || currentTab == inventoryTabIndex) {
+        if (TabGroupManager.get().returnToGroupsOnOpen()
+                || currentTab == 0 || currentTab == otherBlocksTabIndex || currentTab == inventoryTabIndex) {
             openFolder = null;
             clearLastOpenGroupId();
             return;

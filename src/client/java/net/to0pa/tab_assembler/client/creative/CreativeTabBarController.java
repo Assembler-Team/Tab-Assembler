@@ -19,6 +19,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 public final class CreativeTabBarController {
@@ -36,6 +37,10 @@ public final class CreativeTabBarController {
             TabAssembler.id("textures/gui/sprites/edit_tabs_button.png");
     private static final ResourceLocation TEX_EDIT_BTN_HL =
             TabAssembler.id("textures/gui/sprites/edit_tabs_button_highlighted.png");
+    private static final ResourceLocation TEX_CALLOUT_TOP =
+            TabAssembler.id("textures/gui/sprites/callout_top.png");
+    private static final ResourceLocation TEX_CALLOUT_BOTTOM =
+            TabAssembler.id("textures/gui/sprites/callout_bottom.png");
 
     //? if fabric {
     private static final ResourceLocation TEX_FABRIC_BUTTONS =
@@ -54,6 +59,16 @@ public final class CreativeTabBarController {
     private static final int TABS_PER_GROUP_PAGE = 9;
 
     private static final int EDIT_BTN_SIZE = 18;
+
+    private static final int CALLOUT_TEX_W = 73;
+    private static final int CALLOUT_TOP_H = 23;
+    private static final int CALLOUT_BOTTOM_H = 22;
+    private static final int CALLOUT_LEFT_CAP = 5;
+    private static final int CALLOUT_MID_W = 46;
+    private static final int CALLOUT_RIGHT_CAP = 22;
+    private static final float CALLOUT_FADE_IN_SEC = 0.55F;
+    private static final float CALLOUT_HOLD_SEC = 2.0F;
+    private static final float CALLOUT_FADE_OUT_SEC = 0.65F;
 
     private static final float CHILD_STAGGER_SEC = 0.025F;
     private static final float CHILD_POP_DURATION_SEC = 0.24F;
@@ -100,6 +115,62 @@ public final class CreativeTabBarController {
     private static @Nullable CloseTransition activeCloseTransition;
     private static @Nullable PageTransition activePageTransition;
     private static @Nullable TabSelectTransition activeTabSelect;
+    private static @Nullable NewModsCalloutState activeNewModsCallout;
+
+    private static final class NewModsCalloutState {
+        final Map<String, Integer> groupCounts;
+        final long startNanos;
+        long dismissStartNanos;
+        float dismissStartAlpha;
+
+        NewModsCalloutState(Map<String, Integer> groupCounts, long startNanos) {
+            this.groupCounts = groupCounts;
+            this.startNanos = startNanos;
+        }
+
+        float currentAlpha(long now) {
+            if (dismissStartNanos > 0L) {
+                float t = Math.max(0.0F, (now - dismissStartNanos) / 1_000_000_000.0F) / CALLOUT_FADE_OUT_SEC;
+                if (t >= 1.0F) {
+                    return 0.0F;
+                }
+                return dismissStartAlpha * (1.0F - easeInOutCubic(t));
+            }
+            float elapsed = Math.max(0.0F, (now - startNanos) / 1_000_000_000.0F);
+            if (elapsed < CALLOUT_FADE_IN_SEC) {
+                return easeOutCubic(elapsed / CALLOUT_FADE_IN_SEC);
+            }
+            if (elapsed < CALLOUT_FADE_IN_SEC + CALLOUT_HOLD_SEC) {
+                return 1.0F;
+            }
+            float outT = (elapsed - CALLOUT_FADE_IN_SEC - CALLOUT_HOLD_SEC) / CALLOUT_FADE_OUT_SEC;
+            if (outT >= 1.0F) {
+                return 0.0F;
+            }
+            return 1.0F - easeInOutCubic(outT);
+        }
+
+        boolean isFinished(long now) {
+            if (dismissStartNanos > 0L) {
+                return (now - dismissStartNanos) / 1_000_000_000.0F >= CALLOUT_FADE_OUT_SEC;
+            }
+            return (now - startNanos) / 1_000_000_000.0F >= CALLOUT_FADE_IN_SEC + CALLOUT_HOLD_SEC + CALLOUT_FADE_OUT_SEC;
+        }
+
+        void beginDismiss(long now) {
+            if (dismissStartNanos > 0L) {
+                return;
+            }
+            float alpha = currentAlpha(now);
+            if (alpha <= 0.01F) {
+                dismissStartNanos = now - (long) (CALLOUT_FADE_OUT_SEC * 1_000_000_000.0F);
+                dismissStartAlpha = 0.0F;
+                return;
+            }
+            dismissStartNanos = now;
+            dismissStartAlpha = alpha;
+        }
+    }
 
     private record OpenTransition(String groupId, int sourceSlot, int color, ItemStack icon, boolean wasSelected,
                                   long startNanos, float backDurationSec, float totalDurationSec) {
@@ -176,12 +247,144 @@ public final class CreativeTabBarController {
     private CreativeTabBarController() {
     }
 
-    public static void onScreenInit() {
-        TabGroupManager.get().ensureLoaded();
+    public static void onScreenInit(boolean resetToGroups) {
+        TabGroupManager manager = TabGroupManager.get();
+        manager.ensureLoaded();
+        if (resetToGroups && manager.returnToGroupsOnOpen()) {
+            manager.closeGroup();
+        }
         activeTransition = null;
         activeCloseTransition = null;
         activePageTransition = null;
         activeTabSelect = null;
+        activatePendingNewModCallouts();
+    }
+
+    public static void activatePendingNewModCallouts() {
+        TabGroupManager manager = TabGroupManager.get();
+        Map<String, Integer> counts = manager.consumePendingNewModCallouts();
+        if (counts.isEmpty()) {
+            return;
+        }
+        manager.closeGroup();
+        List<TabGroup> groups = manager.groups();
+        int currentPage = clampPage(manager.groupPage(), groups.size(), GROUPS_PER_PAGE);
+        int start = currentPage * GROUPS_PER_PAGE;
+        int end = Math.min(groups.size(), start + GROUPS_PER_PAGE);
+        boolean anyVisible = false;
+        for (int i = start; i < end; i++) {
+            if (counts.containsKey(groups.get(i).id())) {
+                anyVisible = true;
+                break;
+            }
+        }
+        if (!anyVisible) {
+            for (int i = 0; i < groups.size(); i++) {
+                if (counts.containsKey(groups.get(i).id())) {
+                    manager.setGroupPage(i / GROUPS_PER_PAGE);
+                    break;
+                }
+            }
+        }
+        activeNewModsCallout = new NewModsCalloutState(counts, System.nanoTime());
+    }
+
+    public static void dismissNewModCallouts() {
+        NewModsCalloutState state = activeNewModsCallout;
+        if (state != null) {
+            state.beginDismiss(System.nanoTime());
+        }
+    }
+
+    public static void renderNewModCallouts(GuiGraphics graphics, Font font, int leftPos, int topPos, int imageHeight) {
+        NewModsCalloutState state = activeNewModsCallout;
+        if (state == null) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (state.isFinished(now)) {
+            activeNewModsCallout = null;
+            return;
+        }
+        TabGroupManager manager = TabGroupManager.get();
+        if (manager.openGroup().isPresent()) {
+            return;
+        }
+        float alpha = state.currentAlpha(now);
+        if (alpha <= 0.005F) {
+            return;
+        }
+
+        List<TabGroup> groups = manager.groups();
+        int page = clampPage(manager.groupPage(), groups.size(), GROUPS_PER_PAGE);
+        int start = page * GROUPS_PER_PAGE;
+        int end = Math.min(groups.size(), start + GROUPS_PER_PAGE);
+
+        int topStack = 0;
+        int bottomStack = 0;
+        int lastTopRight = Integer.MIN_VALUE;
+        int lastBottomRight = Integer.MIN_VALUE;
+
+        for (int i = start; i < end; i++) {
+            TabGroup group = groups.get(i);
+            Integer count = state.groupCounts.get(group.id());
+            if (count == null || count <= 0) {
+                continue;
+            }
+            int slot = i - start;
+            boolean isTop = slot < TOP_SLOTS;
+            Component label = count == 1
+                    ? Component.translatable("tab_assembler.creative.new_mods_one")
+                    : Component.translatable("tab_assembler.creative.new_mods", count);
+            int textW = font.width(label);
+            int bubbleW = Math.max(CALLOUT_TEX_W, textW + 14);
+            int tabCenterX = slotX(slot, leftPos) + TAB_WIDTH / 2;
+
+            if (isTop) {
+                int bubbleX = tabCenterX - (bubbleW - 15);
+                if (bubbleX < lastTopRight + 2) {
+                    topStack++;
+                } else {
+                    topStack = 0;
+                }
+                lastTopRight = bubbleX + bubbleW;
+                int drift = Math.round((1.0F - alpha) * -4.0F);
+                int bubbleY = topPos - 28 - CALLOUT_TOP_H + 1 - topStack * 20 + drift;
+                drawCalloutBubble(graphics, TEX_CALLOUT_TOP, bubbleX, bubbleY, bubbleW, CALLOUT_TOP_H, alpha);
+                int textX = bubbleX + (bubbleW - textW) / 2;
+                GuiCompat.drawStringAlpha(graphics, font, label, textX, bubbleY + 5, 0x3F3F3F, alpha);
+            } else {
+                int bubbleX = tabCenterX - (bubbleW - 16);
+                if (bubbleX < lastBottomRight + 2) {
+                    bottomStack++;
+                } else {
+                    bottomStack = 0;
+                }
+                lastBottomRight = bubbleX + bubbleW;
+                int drift = Math.round((1.0F - alpha) * 4.0F);
+                int bubbleY = topPos + imageHeight - 4 + TAB_HEIGHT - 1 + bottomStack * 20 + drift;
+                drawCalloutBubble(graphics, TEX_CALLOUT_BOTTOM, bubbleX, bubbleY, bubbleW, CALLOUT_BOTTOM_H, alpha);
+                int textX = bubbleX + (bubbleW - textW) / 2;
+                GuiCompat.drawStringAlpha(graphics, font, label, textX, bubbleY + 10, 0x3F3F3F, alpha);
+            }
+        }
+    }
+
+    private static void drawCalloutBubble(GuiGraphics graphics, ResourceLocation texture,
+                                          int x, int y, int width, int height, float alpha) {
+        GuiCompat.blitRegionAlpha(graphics, texture, x, y,
+                0.0F, 0.0F, CALLOUT_LEFT_CAP, height, CALLOUT_TEX_W, height, alpha);
+        int midTarget = Math.max(0, width - CALLOUT_LEFT_CAP - CALLOUT_RIGHT_CAP);
+        int drawn = 0;
+        while (drawn < midTarget) {
+            int chunk = Math.min(CALLOUT_MID_W, midTarget - drawn);
+            GuiCompat.blitRegionAlpha(graphics, texture, x + CALLOUT_LEFT_CAP + drawn, y,
+                    (float) CALLOUT_LEFT_CAP, 0.0F, chunk, height, CALLOUT_TEX_W, height, alpha);
+            drawn += chunk;
+        }
+        GuiCompat.blitRegionAlpha(graphics, texture, x + width - CALLOUT_RIGHT_CAP, y,
+                (float) (CALLOUT_LEFT_CAP + CALLOUT_MID_W), 0.0F, CALLOUT_RIGHT_CAP, height,
+                CALLOUT_TEX_W, height, alpha);
     }
 
     public static void onTabSelected(@Nullable CreativeModeTab previousTab, CreativeModeTab newTab) {

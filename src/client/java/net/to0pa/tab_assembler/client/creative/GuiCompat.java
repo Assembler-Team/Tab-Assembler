@@ -93,12 +93,47 @@ public final class GuiCompat {
 
     public static void blitRegion(GuiGraphics graphics, ResourceLocation texture, int x, int y,
                                   float u, float v, int width, int height, int texWidth, int texHeight) {
+        blitRegionAlpha(graphics, texture, x, y, u, v, width, height, texWidth, texHeight, 1.0F);
+    }
+
+    public static void blitRegionAlpha(GuiGraphics graphics, ResourceLocation texture, int x, int y,
+                                       float u, float v, int width, int height, int texWidth, int texHeight,
+                                       float alpha) {
+        float clamped = Math.max(0.0F, Math.min(1.0F, alpha));
+        if (clamped <= 0.005F) {
+            return;
+        }
         //? if >=26.1 {
-        /*graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, width, height, texWidth, texHeight);
+        /*int argb = (Math.round(clamped * 255.0F) << 24) | 0xFFFFFF;
+        graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, width, height, texWidth, texHeight, argb);
         *///?} else {
         RenderSystem.enableBlend();
-        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, clamped);
         graphics.blit(texture, x, y, u, v, width, height, texWidth, texHeight);
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        //?}
+    }
+
+    public static void blitGuiSprite(GuiGraphics graphics, ResourceLocation sprite, int x, int y, int width, int height) {
+        //? if >=26.1 {
+        /*graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, width, height);
+        *///?} elif >=1.20.2 {
+        RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        graphics.blitSprite(sprite, x, y, width, height);
+        //?}
+    }
+
+    public static void blitGuiSpriteAboveItems(GuiGraphics graphics, ResourceLocation sprite, int x, int y, int width, int height) {
+        //? if >=26.1 {
+        /*graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, width, height);
+        *///?} elif >=1.20.2 {
+        graphics.pose().pushPose();
+        graphics.pose().translate(0.0F, 0.0F, 300.0F);
+        RenderSystem.enableBlend();
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        graphics.blitSprite(sprite, x, y, width, height);
+        graphics.pose().popPose();
         //?}
     }
 
@@ -227,6 +262,14 @@ public final class GuiCompat {
         *///?} else {
         graphics.drawString(font, text, x, y, color, false);
         //?}
+    }
+
+    public static void drawStringAlpha(GuiGraphics graphics, Font font, Component text, int x, int y, int rgb, float alpha) {
+        int alphaInt = Math.round(Math.max(0.0F, Math.min(1.0F, alpha)) * 255.0F);
+        if (alphaInt < 5) {
+            return;
+        }
+        drawString(graphics, font, text, x, y, (alphaInt << 24) | (rgb & 0xFFFFFF));
     }
 
     public static void drawCollapsedChevron(GuiGraphics graphics, int x, int y, int color) {

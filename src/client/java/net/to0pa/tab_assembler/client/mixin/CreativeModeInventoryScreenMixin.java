@@ -25,9 +25,12 @@ import net.minecraft.world.item.ItemStack;
 import net.to0pa.tab_assembler.client.creative.CreativeScrollView;
 import net.to0pa.tab_assembler.client.creative.CreativeTabBarController;
 import net.to0pa.tab_assembler.client.creative.GuiCompat;
+import net.to0pa.tab_assembler.client.creative.SimulatedCompat;
+import net.to0pa.tab_assembler.client.creative.UnusualFurnitureCompat;
 import net.to0pa.tab_assembler.client.data.CustomTab;
 import net.to0pa.tab_assembler.client.data.RegistryCompat;
 import net.to0pa.tab_assembler.client.data.TabGroupManager;
+import net.to0pa.tab_assembler.client.ui.NewModsPromptScreen;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Final;
@@ -92,6 +95,12 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     private @Nullable CreativeModeTab tab_assembler$prevSelectedTab;
 
     @Unique
+    private boolean tab_assembler$initializedOnce;
+
+    @Unique
+    private boolean tab_assembler$disableSmoothScrollForTab;
+
+    @Unique
     private float tab_assembler$targetScroll;
 
     @Unique
@@ -139,7 +148,9 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
 
     @Inject(method = "init", at = @At("TAIL"))
     private void tab_assembler$onInit(CallbackInfo ci) {
-        CreativeTabBarController.onScreenInit();
+        boolean firstInit = !this.tab_assembler$initializedOnce;
+        this.tab_assembler$initializedOnce = true;
+        CreativeTabBarController.onScreenInit(firstInit);
         this.tab_assembler$scrollInitialized = false;
         this.tab_assembler$wasDraggingScrollbar = false;
         this.tab_assembler$scrollPixelOffset = 0;
@@ -147,6 +158,7 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
         this.tab_assembler$lastScrollFrameNanos = 0L;
 
         tab_assembler$restoreSelectedTab();
+        this.tab_assembler$disableSmoothScrollForTab = tab_assembler$detectForeignSectionedTab();
 
         //? if fabric {
         // Remove Fabric API's built-in page buttons (10x12 at leftPos+171, topPos+4) so ours take their exact slot
@@ -294,6 +306,7 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     @Inject(method = "selectTab", at = @At("HEAD"))
     private void tab_assembler$beforeSelectTab(CreativeModeTab tab, CallbackInfo ci) {
         this.tab_assembler$prevSelectedTab = selectedTab;
+        SimulatedCompat.onBeforeSelectTab();
     }
 
     @Inject(method = "selectTab", at = @At("TAIL"))
@@ -309,6 +322,7 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
         this.tab_assembler$scrollPixelOffset = 0;
         this.tab_assembler$lastItemsSize = this.menu.items.size();
         this.tab_assembler$scrollInitialized = true;
+        this.tab_assembler$disableSmoothScrollForTab = tab_assembler$detectForeignSectionedTab();
     }
 
     @Unique
@@ -317,8 +331,45 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     }
 
     @Unique
+    private boolean tab_assembler$canSmoothScroll() {
+        return this.canScroll()
+                && TabGroupManager.get().animationsEnabled()
+                && !this.tab_assembler$disableSmoothScrollForTab;
+    }
+
+    @Unique
+    private boolean tab_assembler$detectForeignSectionedTab() {
+        if (selectedTab == null || TabGroupManager.isSpecialTab(selectedTab)) {
+            return false;
+        }
+        if (TabGroupManager.get().findCustomTabId(selectedTab).isPresent()
+                || SimulatedCompat.isActiveForSelectedTab()) {
+            return false;
+        }
+        for (ItemStack stack : this.menu.items) {
+            if (stack.isEmpty()) {
+                return true;
+            }
+        }
+        int maxRows = tab_assembler$maxScrollRows();
+        int baseRow = maxRows > 0
+                ? Math.max(0, Math.min(maxRows, (int) (this.scrollOffs * maxRows + 0.5D)))
+                : 0;
+        int startIdx = baseRow * 9;
+        int slots = Math.min(45, CONTAINER.getContainerSize());
+        for (int i = 0; i < slots; i++) {
+            int itemIdx = startIdx + i;
+            boolean expectedEmpty = itemIdx >= this.menu.items.size() || this.menu.items.get(itemIdx).isEmpty();
+            if (CONTAINER.getItem(i).isEmpty() != expectedEmpty) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Unique
     private boolean tab_assembler$handleSmoothScroll(double deltaY) {
-        if (!this.canScroll() || !TabGroupManager.get().animationsEnabled()) {
+        if (!tab_assembler$canSmoothScroll()) {
             return false;
         }
         int maxRows = tab_assembler$maxScrollRows();
@@ -347,19 +398,19 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
 
         int itemsSize = this.menu.items.size();
         int maxRows = tab_assembler$maxScrollRows();
-        if (!this.canScroll() || maxRows <= 0 || !TabGroupManager.get().animationsEnabled()) {
+        if (this.tab_assembler$lastItemsSize != itemsSize) {
+            this.tab_assembler$lastItemsSize = itemsSize;
+            this.tab_assembler$disableSmoothScrollForTab = tab_assembler$detectForeignSectionedTab();
             this.tab_assembler$targetScroll = this.scrollOffs;
             this.tab_assembler$visualScroll = this.scrollOffs;
             this.tab_assembler$lastAppliedScroll = this.scrollOffs;
             this.tab_assembler$scrollPixelOffset = 0;
             this.tab_assembler$wasDraggingScrollbar = false;
-            this.tab_assembler$lastItemsSize = itemsSize;
             this.tab_assembler$scrollInitialized = true;
             return;
         }
 
-        if (this.tab_assembler$lastItemsSize != itemsSize) {
-            this.tab_assembler$lastItemsSize = itemsSize;
+        if (!tab_assembler$canSmoothScroll() || maxRows <= 0) {
             this.tab_assembler$targetScroll = this.scrollOffs;
             this.tab_assembler$visualScroll = this.scrollOffs;
             this.tab_assembler$lastAppliedScroll = this.scrollOffs;
@@ -443,6 +494,19 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
                 this.leftPos + 8, this.topPos + 17 - fracPx, 8.0F, 17.0F, 162, 90, 256, 256);
         GuiCompat.blitRegion(graphics, GuiCompat.creativeTabBackground(selectedTab),
                 this.leftPos + 8, this.topPos + 17 + 90 - fracPx, 8.0F, 17.0F, 162, 18, 256, 256);
+        if (UnusualFurnitureCompat.isActive()) {
+            int peekRow = this.tab_assembler$scrollBaseRow + 5;
+            int peekY = this.topPos + 17 + 90 - fracPx;
+            for (int col = 0; col < 9; col++) {
+                int idx = peekRow * 9 + col;
+                if (idx >= 0 && idx < this.menu.items.size()) {
+                    ResourceLocation sprite = UnusualFurnitureCompat.slotSpriteFor(this.menu.items.get(idx));
+                    if (sprite != null) {
+                        GuiCompat.blitGuiSprite(graphics, sprite, this.leftPos + 8 + col * 18, peekY, 18, 18);
+                    }
+                }
+            }
+        }
         graphics.disableScissor();
     }
 
@@ -576,6 +640,21 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     }
 
     @Override
+    public int tab_assembler$scrollBaseRow() {
+        return this.tab_assembler$scrollBaseRow;
+    }
+
+    @Override
+    public int tab_assembler$leftPos() {
+        return this.leftPos;
+    }
+
+    @Override
+    public int tab_assembler$topPos() {
+        return this.topPos;
+    }
+
+    @Override
     public void tab_assembler$renderPeekingScrollRow(GuiGraphics graphics) {
         int fracPx = this.tab_assembler$scrollPixelOffset;
         if (fracPx <= 0) {
@@ -591,6 +670,10 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
                     int x = 9 + col * 18;
                     GuiCompat.renderItem(graphics, stack, x, y);
                     GuiCompat.renderItemDecorations(graphics, this.font, stack, x, y);
+                    ResourceLocation badge = UnusualFurnitureCompat.badgeSpriteFor(stack);
+                    if (badge != null) {
+                        GuiCompat.blitGuiSpriteAboveItems(graphics, badge, x + 9, y + 9, 7, 7);
+                    }
                 }
             }
         }
@@ -647,6 +730,11 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
 
     @Inject(method = "extractRenderState", at = @At("HEAD"))
     private void tab_assembler$beforeRender(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (TabGroupManager.get().hasPendingNewModTabs()
+                && Minecraft.getInstance().screen == (Object) this) {
+            Minecraft.getInstance().setScreen(new NewModsPromptScreen((CreativeModeInventoryScreen) (Object) this));
+            return;
+        }
         tab_assembler$updateSmoothScroll();
         tab_assembler$syncPageButtons();
     }
@@ -654,11 +742,13 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     @Inject(method = "extractRenderState", at = @At("TAIL"))
     private void tab_assembler$renderTooltips(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         tab_assembler$renderPageLabel(graphics);
+        CreativeTabBarController.renderNewModCallouts(graphics, font, leftPos, topPos, imageHeight);
         CreativeTabBarController.renderTooltips(graphics, font, leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
 
     @WrapMethod(method = "mouseClicked")
     private boolean tab_assembler$mouseClicked(MouseButtonEvent event, boolean doubleClick, Operation<Boolean> original) {
+        CreativeTabBarController.dismissNewModCallouts();
         return tab_assembler$handleCategoryRowClick(event.x(), event.y(), event.button())
                 || CreativeTabBarController.handleMouseClicked(
                         (CreativeModeInventoryScreen) (Object) this,
@@ -703,6 +793,11 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
 
     @Inject(method = "render", at = @At("HEAD"))
     private void tab_assembler$beforeRender(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
+        if (TabGroupManager.get().hasPendingNewModTabs()
+                && Minecraft.getInstance().screen == (Object) this) {
+            Minecraft.getInstance().setScreen(new NewModsPromptScreen((CreativeModeInventoryScreen) (Object) this));
+            return;
+        }
         tab_assembler$updateSmoothScroll();
         tab_assembler$syncPageButtons();
     }
@@ -710,11 +805,13 @@ abstract class CreativeModeInventoryScreenMixin extends AbstractContainerScreen<
     @Inject(method = "render", at = @At("TAIL"))
     private void tab_assembler$renderTooltips(GuiGraphics graphics, int mouseX, int mouseY, float partialTick, CallbackInfo ci) {
         tab_assembler$renderPageLabel(graphics);
+        CreativeTabBarController.renderNewModCallouts(graphics, font, leftPos, topPos, imageHeight);
         CreativeTabBarController.renderTooltips(graphics, font, leftPos, topPos, imageWidth, imageHeight, mouseX, mouseY);
     }
 
     @WrapMethod(method = "mouseClicked")
     private boolean tab_assembler$mouseClicked(double mouseX, double mouseY, int button, Operation<Boolean> original) {
+        CreativeTabBarController.dismissNewModCallouts();
         return tab_assembler$handleCategoryRowClick(mouseX, mouseY, button)
                 || CreativeTabBarController.handleMouseClicked(
                         (CreativeModeInventoryScreen) (Object) this,

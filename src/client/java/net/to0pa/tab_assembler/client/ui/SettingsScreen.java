@@ -29,6 +29,8 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
     private final Screen parent;
     private final ImBoolean animations;
     private final ImBoolean soberTabs;
+    private final ImBoolean returnToGroupsOnOpen;
+    private final ImBoolean askToSortNewMods;
     private boolean focusRequested = true;
     private @Nullable Runnable pendingAction;
 
@@ -37,6 +39,8 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
         this.parent = parent;
         this.animations = new ImBoolean(TabGroupManager.get().animationsEnabled());
         this.soberTabs = new ImBoolean(TabGroupManager.get().soberTabsEnabled());
+        this.returnToGroupsOnOpen = new ImBoolean(TabGroupManager.get().returnToGroupsOnOpen());
+        this.askToSortNewMods = new ImBoolean(TabGroupManager.get().askToSortNewMods());
     }
 
     @Override
@@ -109,6 +113,16 @@ public final class SettingsScreen extends ImGuiScreen implements TabImGui.Backdr
             if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.sober_tabs"),
                     soberTabs) && pass.isInteractive()) {
                 TabGroupManager.get().setSoberTabsEnabled(soberTabs.get());
+            }
+
+            if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.return_to_groups_on_open"),
+                    returnToGroupsOnOpen) && pass.isInteractive()) {
+                TabGroupManager.get().setReturnToGroupsOnOpen(returnToGroupsOnOpen.get());
+            }
+
+            if (ImGuiWidgets.toggle(Component.translatable("tab_assembler.settings.ask_to_sort_new_mods"),
+                    askToSortNewMods) && pass.isInteractive()) {
+                TabGroupManager.get().setAskToSortNewMods(askToSortNewMods.get());
             }
 
             // Recognition Algorithm label + dropdown on the same line
