@@ -157,6 +157,12 @@ public final class ModrinthTagResolver {
                     if (tags.isEmpty() && modId.contains("_")) {
                         tags = queryProjectBySlug(client, modId.replace('_', '-'));
                     }
+                    if (tags.isEmpty()) {
+                        String nameSlug = slugify(ModFileLocator.readModMeta(modId).displayName());
+                        if (!nameSlug.isEmpty() && !nameSlug.equals(modId) && !nameSlug.equals(modId.replace('_', '-'))) {
+                            tags = queryProjectBySlug(client, nameSlug);
+                        }
+                    }
                     if (tags.isPresent() && !tags.get().isEmpty()) {
                         result.put(modId, tags.get());
                         SESSION_CACHE.put(modId, tags.get());
@@ -226,6 +232,31 @@ public final class ModrinthTagResolver {
             });
         }
         return out;
+    }
+
+    private static String slugify(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        boolean lastDash = true;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = Character.toLowerCase(raw.charAt(i));
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+                sb.append(c);
+                lastDash = false;
+            } else if (c == '\'' || c == '\u2019') {
+                // Drop apostrophes ("Farmer's Delight" -> "farmers-delight", "Alex's Mobs" -> "alexs-mobs")
+            } else if (!lastDash) {
+                sb.append('-');
+                lastDash = true;
+            }
+        }
+        int len = sb.length();
+        while (len > 0 && sb.charAt(len - 1) == '-') {
+            len--;
+        }
+        return sb.substring(0, len);
     }
 
     private static Optional<ModrinthProjectTags> queryProjectBySlug(HttpClient client, String slug) {

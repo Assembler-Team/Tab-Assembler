@@ -258,16 +258,19 @@ final class CustomTabsPanel {
         float colsY = startY + subTitle.height() + 5.0F * unit;
         float colsH = Math.max(60.0F * unit, bodyH - (colsY - startY));
 
-        float colGap = COL_GAP * unit;
+        float minColGap = COL_GAP * unit;
         float slot = SLOT_SIZE * unit;
         float scrollRoom = 6.0F * unit;
 
         float leftW = LEFT_COL_W * unit;
         float midW = PREVIEW_COLS * slot + scrollRoom;
-        float rightW = Math.max(slot * 3.0F + scrollRoom, innerW - leftW - midW - colGap * 2.0F);
+        float availRightW = innerW - leftW - midW - minColGap * 2.0F;
+        int catalogCols = Math.max(3, (int) Math.floor((availRightW - scrollRoom) / slot));
+        float rightW = catalogCols * slot + scrollRoom;
+        float colGap = (float) Math.floor(Math.max(minColGap, (innerW - leftW - midW - rightW) * 0.5F) / unit) * unit;
 
         float midX = leftX + leftW + colGap;
-        float rightX = midX + midW + colGap;
+        float rightX = Math.max(midX + midW + minColGap, leftX + innerW - rightW);
 
         int childFlags = pass.isBackdrop()
                 ? (ImGuiWindowFlags.NoInputs | ImGuiWindowFlags.NoScrollWithMouse)
@@ -299,7 +302,7 @@ final class CustomTabsPanel {
                 childFlags, pass, selected, deferAction, onDeleteCustomTab);
 
         // --- Column 3 (Right): Items search + draggable category divider + flat item grid ---
-        renderCatalogColumn(drawList, rightX, colsY, rightW, labelH, gridY, gridH, slot, unit,
+        renderCatalogColumn(drawList, rightX, colsY, rightW, catalogCols, labelH, gridY, gridH, slot, unit,
                 childFlags, pass, selected);
 
         handleDragUpdates(selected, unit, pass);
@@ -744,9 +747,11 @@ final class CustomTabsPanel {
         ImGui.popID();
     }
 
-    private void renderCatalogColumn(ImDrawList drawList, float x, float y, float width,
+    private void renderCatalogColumn(ImDrawList drawList, float x, float y, float width, int catalogCols,
                                      float labelH, float gridY, float gridH, float slot, float unit,
                                      int childFlags, RenderPass pass, @Nullable CustomTab selected) {
+        float catalogGridW = catalogCols * slot;
+
         ImGuiText.of(Component.translatable("tab_assembler.editor.custom_tabs.items_label"))
                 .withColor(TabImGui.DARK_TEXT)
                 .draw(drawList, x, y);
@@ -760,8 +765,8 @@ final class CustomTabsPanel {
         }
 
         // Draggable full-length category divider widget directly above the item grid
-        float catBarGap = 3.0F * unit;
-        float catBarW = width - 6.0F * unit;
+        float catBarGap = 4.0F * unit;
+        float catBarW = catalogGridW;
         ImGui.setCursorScreenPos(x, gridY);
         ImGui.invisibleButton("##add_category_drag", catBarW, slot);
         boolean catHovered = pass.isInteractive() && !isDragging() && ImGui.isItemHovered();
@@ -796,10 +801,9 @@ final class CustomTabsPanel {
             }
         }
 
-        // Flat searchable 6-column item catalog
+        // Flat searchable item catalog
         float itemsGridY = gridY + slot + catBarGap;
         float itemsGridH = Math.max(slot * 2.0F, gridH - slot - catBarGap);
-        int catalogCols = Math.max(1, (int) Math.floor((width - 6.0F * unit) / slot));
         int minVisibleRows = Math.max(4, (int) Math.ceil(itemsGridH / slot));
         int rows = Math.max(minVisibleRows, (filteredCatalog.size() + catalogCols - 1) / catalogCols);
         ImGuiSprite slotSprite = ImGuiSprite.of(ITEM_SLOT_SPRITE);
@@ -814,7 +818,7 @@ final class CustomTabsPanel {
                 public void accept(int row) {
                     float rowX = ImGui.getCursorScreenPosX();
                     float rowY = ImGui.getCursorScreenPosY();
-                    ImGui.dummy(catalogCols * slot, slot);
+                    ImGui.dummy(catalogGridW, slot);
 
                     for (int col = 0; col < catalogCols; col++) {
                         int index = row * catalogCols + col;

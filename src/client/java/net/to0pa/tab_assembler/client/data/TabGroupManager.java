@@ -210,24 +210,69 @@ public final class TabGroupManager {
         // Pass 2: Classify all remaining mod tabs according to the chosen recognition algorithm
         Map<ModrinthCategory, List<ResourceLocation>> classifiedTabs = new EnumMap<>(ModrinthCategory.class);
         List<ResourceLocation> miscTabs = new ArrayList<>();
-        for (CreativeModeTab tab : modTabs) {
-            ResourceLocation id = modTabIds.get(tab);
-            ModEcosystem ecosystem = tabToEcosystem.get(id);
-            if (ecosystem != null && activeEcosystems.contains(ecosystem)) {
-                continue;
+        if (recognitionAlgorithm == RecognitionAlgorithm.MODRINTH) {
+            for (CreativeModeTab tab : modTabs) {
+                ResourceLocation id = modTabIds.get(tab);
+                ModEcosystem ecosystem = tabToEcosystem.get(id);
+                if (ecosystem != null && activeEcosystems.contains(ecosystem)) {
+                    continue;
+                }
+                Optional<ModrinthCategory> category = ModrinthCategory.pickBest(
+                        modrinthTags.getOrDefault(id.getNamespace(), ModrinthTagResolver.ModrinthProjectTags.EMPTY));
+                category.map(found -> classifiedTabs.computeIfAbsent(found, key -> new ArrayList<>()))
+                        .orElse(miscTabs)
+                        .add(id);
             }
-            Optional<ModrinthCategory> category;
-            if (recognitionAlgorithm == RecognitionAlgorithm.MODRINTH) {
-                category = ModrinthCategory.pickBest(modrinthTags.getOrDefault(id.getNamespace(),
-                        ModrinthTagResolver.ModrinthProjectTags.EMPTY));
-            } else {
-                ModFileLocator.ModMeta meta = metaCache.getOrDefault(id.getNamespace(), ModFileLocator.ModMeta.empty(id.getNamespace()));
-                category = NaiveBayesTabClassifier.classify(tab, id, meta,
-                        ModrinthTagResolver.ModrinthProjectTags.EMPTY);
+        } else {
+            // Group remaining tabs by modId so multi-tab mods stay coherent in a single consensus category
+            Map<String, List<CreativeModeTab>> tabsByMod = new LinkedHashMap<>();
+            for (CreativeModeTab tab : modTabs) {
+                ResourceLocation id = modTabIds.get(tab);
+                ModEcosystem ecosystem = tabToEcosystem.get(id);
+                if (ecosystem != null && activeEcosystems.contains(ecosystem)) {
+                    continue;
+                }
+                tabsByMod.computeIfAbsent(id.getNamespace(), key -> new ArrayList<>()).add(tab);
             }
-            category.map(found -> classifiedTabs.computeIfAbsent(found, key -> new ArrayList<>()))
-                    .orElse(miscTabs)
-                    .add(id);
+
+            for (Map.Entry<String, List<CreativeModeTab>> entry : tabsByMod.entrySet()) {
+                String modId = entry.getKey();
+                List<CreativeModeTab> tabs = entry.getValue();
+                ModFileLocator.ModMeta meta = metaCache.getOrDefault(modId, ModFileLocator.ModMeta.empty(modId));
+
+                Optional<ModrinthCategory> consensus;
+                if (tabs.size() == 1) {
+                    CreativeModeTab onlyTab = tabs.get(0);
+                    consensus = NaiveBayesTabClassifier.classify(onlyTab, modTabIds.get(onlyTab), meta,
+                            ModrinthTagResolver.ModrinthProjectTags.EMPTY);
+                } else {
+                    Map<ModrinthCategory, Double> combined = new EnumMap<>(ModrinthCategory.class);
+                    int scoredTabs = 0;
+                    for (CreativeModeTab tab : tabs) {
+                        Map<ModrinthCategory, Double> scores = NaiveBayesTabClassifier.scoreAll(
+                                tab, modTabIds.get(tab), meta, ModrinthTagResolver.ModrinthProjectTags.EMPTY);
+                        if (!scores.isEmpty()) {
+                            scoredTabs++;
+                            for (Map.Entry<ModrinthCategory, Double> score : scores.entrySet()) {
+                                combined.merge(score.getKey(), score.getValue(), Double::sum);
+                            }
+                        }
+                    }
+                    if (scoredTabs > 0) {
+                        for (Map.Entry<ModrinthCategory, Double> score : combined.entrySet()) {
+                            score.setValue(score.getValue() / scoredTabs);
+                        }
+                    }
+                    consensus = NaiveBayesTabClassifier.pickBestFromScores(combined);
+                }
+
+                List<ResourceLocation> target = consensus
+                        .map(found -> classifiedTabs.computeIfAbsent(found, key -> new ArrayList<>()))
+                        .orElse(miscTabs);
+                for (CreativeModeTab tab : tabs) {
+                    target.add(modTabIds.get(tab));
+                }
+            }
         }
 
         String vanillaName = I18n.exists("tab_assembler.group.vanilla")

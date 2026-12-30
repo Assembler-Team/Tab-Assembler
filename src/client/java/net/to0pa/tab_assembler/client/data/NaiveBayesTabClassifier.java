@@ -58,11 +58,34 @@ public final class NaiveBayesTabClassifier {
             "chair", "table", "stool", "bench", "sofa", "couch", "cabinet", "shelf", "bookshelf",
             "lamp", "lantern", "chandelier", "candle", "curtain", "carpet", "rug", "vase", "pot",
             "plush", "plushie", "statue", "banner", "frame", "painting", "window", "shutter", "roof",
-            "tile", "tiles", "brick", "bricks", "pillar", "column", "railing", "balustrade", "fence",
-            "gate", "door", "trapdoor", "stairs", "slab", "wall", "sign", "clock", "mailbox", "bed",
+            "railing", "balustrade", "clock", "mailbox", "bed", "hammock", "sleeping",
             "desk", "counter", "sink", "mirror", "awning", "cushion", "pillow", "wreath", "garland",
             "fireplace", "chimney", "chimneys", "shingle", "shingles", "trim", "molding", "wallpaper",
-            "parquet", "mosaic", "lattice", "trellis", "hedge", "brazier", "candelabra"
+            "parquet", "mosaic", "lattice", "trellis", "hedge", "brazier", "candelabra", "figurine"
+    );
+
+    // Generic architectural variants (stairs, slabs, bricks, etc.) that appear in both decor mods
+    // and worldgen/biome mods. Only counted as decor when the tab is not already showing worldgen signals.
+    private static final Set<String> STRUCTURAL_DECOR_STEMS = Set.of(
+            "tile", "tiles", "brick", "bricks", "pillar", "column", "fence",
+            "gate", "door", "trapdoor", "stairs", "slab", "wall", "sign"
+    );
+
+    private static final Set<String> FOOD_ITEM_STEMS = Set.of(
+            "wine", "beer", "cider", "juice", "tea", "coffee", "cake", "pie", "bread", "soup", "stew",
+            "salad", "sandwich", "pizza", "burger", "pasta", "sushi", "cheese", "grape", "grapes",
+            "berry", "berries", "apple", "cherry", "tomato", "onion", "cabbage", "rice", "noodle",
+            "dough", "jam", "feast", "meal", "drink", "brew", "vineyard", "ferment", "skillet", "kettle",
+            "chocolate", "candy", "cookie", "muffin", "donut", "pancake", "waffle", "tart", "pudding",
+            "syrup", "butter", "yogurt", "sausage", "bacon", "jerky", "curry", "ramen", "dumpling",
+            "liquor", "cocktail", "whiskey", "vodka", "sake", "mead", "rum", "ale"
+    );
+
+    private static final Set<String> NON_STORAGE_QUALIFIERS = Set.of(
+            "sleeping", "sleep", "bed", "hammock", "camp", "camping",
+            "wine", "grape", "grapes", "apple", "juice", "cider", "beer", "brew", "ferment", "aging",
+            "cheese", "tea", "coffee", "spice", "flower", "plant",
+            "gift", "present", "music", "sound", "jukebox", "mail", "post", "letter", "boom"
     );
 
     private static final Set<String> TECH_ITEM_STEMS = Set.of(
@@ -93,7 +116,8 @@ public final class NaiveBayesTabClassifier {
             "locomotive", "car", "truck", "plane", "aircraft", "airship", "balloon", "glider",
             "elytra", "jetpack", "saddle", "wagon", "carriage", "wheel", "tire", "sail", "propeller",
             "helm", "rudder", "waystone", "teleporter", "portal", "helicopter", "biplane", "submarine",
-            "hovercraft", "bicycle", "motorcycle", "sled", "kayak", "canoe", "ferry", "signal"
+            "hovercraft", "bicycle", "motorcycle", "sled", "kayak", "canoe", "ferry", "signal",
+            "wing", "wings", "automobile", "chassis", "asphalt", "road", "ramp", "bumper"
     );
 
     private static final Set<String> STOP_WORDS = Set.of(
@@ -124,9 +148,34 @@ public final class NaiveBayesTabClassifier {
     public static Optional<ModrinthCategory> classify(CreativeModeTab tab, ResourceLocation tabId,
                                                       ModFileLocator.ModMeta meta,
                                                       ModrinthTagResolver.ModrinthProjectTags modrinthTags) {
+        Map<ModrinthCategory, Double> gains = scoreAll(tab, tabId, meta, modrinthTags);
+        return pickBestFromScores(gains);
+    }
+
+    public static Optional<ModrinthCategory> pickBestFromScores(Map<ModrinthCategory, Double> gains) {
+        if (gains.isEmpty()) {
+            return Optional.empty();
+        }
+        ModrinthCategory best = null;
+        double bestGain = Double.NEGATIVE_INFINITY;
+        for (Map.Entry<ModrinthCategory, Double> entry : gains.entrySet()) {
+            if (entry.getValue() > bestGain) {
+                bestGain = entry.getValue();
+                best = entry.getKey();
+            }
+        }
+        if (best == null || bestGain < MIN_LOG_GAIN) {
+            return Optional.empty();
+        }
+        return Optional.of(best);
+    }
+
+    public static Map<ModrinthCategory, Double> scoreAll(CreativeModeTab tab, ResourceLocation tabId,
+                                                         ModFileLocator.ModMeta meta,
+                                                         ModrinthTagResolver.ModrinthProjectTags modrinthTags) {
         Map<String, Double> features = extractFeatures(tab, tabId, meta, modrinthTags);
         if (features.isEmpty()) {
-            return Optional.empty();
+            return Map.of();
         }
 
         double vocabSize = Math.max(1.0, VOCABULARY.size());
@@ -136,9 +185,7 @@ public final class NaiveBayesTabClassifier {
             nullScore += weight * Math.log(LAPLACE_ALPHA / nullDenominator);
         }
 
-        ModrinthCategory best = null;
-        double bestScore = Double.NEGATIVE_INFINITY;
-
+        Map<ModrinthCategory, Double> gains = new EnumMap<>(ModrinthCategory.class);
         for (ModrinthCategory category : ModrinthCategory.values()) {
             Map<String, Double> classMap = FEATURE_WEIGHTS.get(category);
             if (classMap == null) {
@@ -152,17 +199,9 @@ public final class NaiveBayesTabClassifier {
                 double count = classMap.getOrDefault(entry.getKey(), 0.0);
                 logProb += entry.getValue() * Math.log((count + LAPLACE_ALPHA) / denom);
             }
-
-            if (logProb > bestScore) {
-                bestScore = logProb;
-                best = category;
-            }
+            gains.put(category, logProb - nullScore);
         }
-
-        if (best == null || (bestScore - nullScore) < MIN_LOG_GAIN) {
-            return Optional.empty();
-        }
-        return Optional.of(best);
+        return gains;
     }
 
     private static Map<String, Double> extractFeatures(CreativeModeTab tab, ResourceLocation tabId,
@@ -199,6 +238,7 @@ public final class NaiveBayesTabClassifier {
             int blockCount = 0;
             int worldgenCount = 0;
             int decorCount = 0;
+            int structuralDecorCount = 0;
             int techCount = 0;
             int magicCount = 0;
             int storageCount = 0;
@@ -212,9 +252,6 @@ public final class NaiveBayesTabClassifier {
                 sampled++;
                 boolean edible = RegistryCompat.isEdible(stack);
                 boolean block = RegistryCompat.isBlockItem(stack);
-                if (edible) {
-                    foodCount++;
-                }
                 if (RegistryCompat.isSpawnEgg(stack)) {
                     spawnEggCount++;
                 }
@@ -229,31 +266,47 @@ public final class NaiveBayesTabClassifier {
                 List<String> itemTokens = tokenize(itemId.getPath());
                 boolean matchedWorldgen = false;
                 boolean matchedDecor = false;
+                boolean matchedStructuralDecor = false;
+                boolean matchedFoodStem = false;
                 boolean matchedTech = false;
                 boolean matchedMagic = false;
                 boolean matchedStorage = false;
+                boolean matchedNonStorageQualifier = false;
                 boolean matchedTransport = false;
 
                 for (String tok : itemTokens) {
-                    stemFreq.merge(tok, 1, Integer::sum);
-                    if (block && WORLDGEN_ITEM_STEMS.contains(tok)) {
+                    String norm = normalizeToVocab(tok);
+                    stemFreq.merge(norm, 1, Integer::sum);
+                    if (block && (WORLDGEN_ITEM_STEMS.contains(tok) || WORLDGEN_ITEM_STEMS.contains(norm))) {
                         matchedWorldgen = true;
                     }
-                    if (block && DECOR_ITEM_STEMS.contains(tok)) {
+                    if (block && (DECOR_ITEM_STEMS.contains(tok) || DECOR_ITEM_STEMS.contains(norm))) {
                         matchedDecor = true;
                     }
-                    if (TECH_ITEM_STEMS.contains(tok)) {
+                    if (block && (STRUCTURAL_DECOR_STEMS.contains(tok) || STRUCTURAL_DECOR_STEMS.contains(norm))) {
+                        matchedStructuralDecor = true;
+                    }
+                    if (FOOD_ITEM_STEMS.contains(tok) || FOOD_ITEM_STEMS.contains(norm)) {
+                        matchedFoodStem = true;
+                    }
+                    if (TECH_ITEM_STEMS.contains(tok) || TECH_ITEM_STEMS.contains(norm)) {
                         matchedTech = true;
                     }
-                    if (MAGIC_ITEM_STEMS.contains(tok)) {
+                    if (MAGIC_ITEM_STEMS.contains(tok) || MAGIC_ITEM_STEMS.contains(norm)) {
                         matchedMagic = true;
                     }
-                    if (STORAGE_ITEM_STEMS.contains(tok)) {
+                    if (STORAGE_ITEM_STEMS.contains(tok) || STORAGE_ITEM_STEMS.contains(norm)) {
                         matchedStorage = true;
                     }
-                    if (TRANSPORT_ITEM_STEMS.contains(tok)) {
+                    if (NON_STORAGE_QUALIFIERS.contains(tok) || NON_STORAGE_QUALIFIERS.contains(norm)) {
+                        matchedNonStorageQualifier = true;
+                    }
+                    if (TRANSPORT_ITEM_STEMS.contains(tok) || TRANSPORT_ITEM_STEMS.contains(norm)) {
                         matchedTransport = true;
                     }
+                }
+                if (edible || matchedFoodStem) {
+                    foodCount++;
                 }
                 if (matchedWorldgen) {
                     worldgenCount++;
@@ -261,13 +314,16 @@ public final class NaiveBayesTabClassifier {
                 if (matchedDecor) {
                     decorCount++;
                 }
+                if (matchedStructuralDecor && !matchedDecor) {
+                    structuralDecorCount++;
+                }
                 if (matchedTech) {
                     techCount++;
                 }
                 if (matchedMagic) {
                     magicCount++;
                 }
-                if (matchedStorage) {
+                if (matchedStorage && !matchedNonStorageQualifier) {
                     storageCount++;
                 }
                 if (matchedTransport) {
@@ -285,7 +341,10 @@ public final class NaiveBayesTabClassifier {
                 double equipRatio = equipCount * inv;
                 double blockRatio = blockCount * inv;
                 double worldgenRatio = worldgenCount * inv;
-                double decorRatio = decorCount * inv;
+                double pureDecorRatio = decorCount * inv;
+                // Only include generic structural variants (stairs/slabs/bricks/walls) in decor
+                // when the tab does not already show worldgen/biome signals.
+                double effectiveDecorRatio = (decorCount + (worldgenRatio < 0.12 ? structuralDecorCount : 0)) * inv;
                 double techRatio = techCount * inv;
                 double magicRatio = magicCount * inv;
                 double storageRatio = storageCount * inv;
@@ -303,10 +362,10 @@ public final class NaiveBayesTabClassifier {
 
                 // Only emit food signals when food is genuinely a primary part of the tab,
                 // preventing biome/generation mods with 1-2 berries from being pulled into Food.
-                if (foodRatio >= 0.45) {
+                if (foodRatio >= 0.40 && worldgenRatio < 0.25) {
                     addFeature(features, SIG_FOOD_DOMINANT, 3.4);
-                } else if (foodRatio >= 0.22 && worldgenRatio < 0.16 && blockRatio < 0.55) {
-                    addFeature(features, SIG_FOOD_MED, 1.8);
+                } else if (foodRatio >= 0.20 && worldgenRatio < 0.20) {
+                    addFeature(features, SIG_FOOD_MED, 2.0);
                 }
 
                 if (spawnEggRatio >= 0.25) {
@@ -321,9 +380,13 @@ public final class NaiveBayesTabClassifier {
                     addFeature(features, SIG_EQUIP_MED, 1.5);
                 }
 
-                if (decorRatio >= 0.28 && worldgenRatio < 0.28) {
+                // Require either real decorative items (pureDecorRatio >= 0.08) or very high
+                // structural-block concentration (>= 0.45) to emit SIG_DECOR_HIGH, so content/cave
+                // mods with routine brick/stair/wall sets don't get misclassified as Decoration.
+                if ((pureDecorRatio >= 0.08 && effectiveDecorRatio >= 0.28 || effectiveDecorRatio >= 0.45)
+                        && worldgenRatio < 0.28) {
                     addFeature(features, SIG_DECOR_HIGH, 2.8);
-                } else if (decorRatio >= 0.14 && worldgenRatio < 0.22) {
+                } else if (effectiveDecorRatio >= 0.14 && worldgenRatio < 0.22) {
                     addFeature(features, SIG_DECOR_MED, 1.5);
                 }
 
@@ -360,8 +423,42 @@ public final class NaiveBayesTabClassifier {
             return;
         }
         for (String tok : tokenize(text)) {
-            addFeature(features, tok, weight);
+            addFeature(features, normalizeToVocab(tok), weight);
         }
+    }
+
+    private static String normalizeToVocab(String token) {
+        if (VOCABULARY.contains(token) || token.length() <= 3) {
+            return token;
+        }
+        if (token.endsWith("ies") && token.length() > 4) {
+            String base = token.substring(0, token.length() - 3) + "y";
+            if (VOCABULARY.contains(base)) {
+                return base;
+            }
+        }
+        if (token.endsWith("es") && token.length() > 4) {
+            String base = token.substring(0, token.length() - 2);
+            if (VOCABULARY.contains(base)) {
+                return base;
+            }
+        }
+        if (token.endsWith("s") && !token.endsWith("ss")) {
+            String base = token.substring(0, token.length() - 1);
+            if (VOCABULARY.contains(base)) {
+                return base;
+            }
+        }
+        if (token.endsWith("ing") && token.length() > 5) {
+            String base = token.substring(0, token.length() - 3);
+            if (VOCABULARY.contains(base)) {
+                return base;
+            }
+            if (VOCABULARY.contains(base + "e")) {
+                return base + "e";
+            }
+        }
+        return token;
     }
 
     private static void addFeature(Map<String, Double> features, String key, double weight) {
@@ -432,7 +529,7 @@ public final class NaiveBayesTabClassifier {
                 "flower", "flowers", "plant", "plants", "mushroom", "mushrooms", "fungus", "moss",
                 "vine", "vines", "stone", "rock", "rocks", "ore", "ores", "soil", "grass", "sand",
                 "coral", "kelp", "basalt", "slate", "limestone", "marble", "geode", "ruins",
-                "structure", "structures", "landscape", "world", "land", "lands");
+                "structure", "structures", "landscape", "land", "lands");
 
         // TECHNOLOGY
         CLASS_PRIORS.put(ModrinthCategory.TECHNOLOGY, 0.10);
@@ -445,7 +542,8 @@ public final class NaiveBayesTabClassifier {
                 "pipe", "pipes", "conduit", "conduits", "circuit", "computer", "computerized", "digital",
                 "robot", "robotics", "drone", "laser", "quarry", "processor", "foundry", "smelter",
                 "crusher", "compressor", "refinery", "pneumatic", "steam", "boiler", "gear", "gears",
-                "cog", "cogwheel", "motor", "engine", "alloy", "wire", "wires", "wrench", "wireless");
+                "cog", "cogwheel", "motor", "engine", "alloy", "wire", "wires", "wrench", "wireless",
+                "furnace", "smelting", "processing", "mining");
 
         // MAGIC
         CLASS_PRIORS.put(ModrinthCategory.MAGIC, 0.09);
@@ -473,7 +571,9 @@ public final class NaiveBayesTabClassifier {
                 "painting", "paintings", "window", "windows", "shutter", "roof", "roofs", "tile",
                 "tiles", "brick", "bricks", "pillar", "railing", "fence", "fences", "door", "doors",
                 "trapdoor", "stairs", "slab", "wall", "sign", "signs", "clock", "bed", "desk", "bench",
-                "palette", "blockbox", "handy", "bountiful", "everycomp", "chipped", "framed", "glass");
+                "hammock", "sleeping", "cushion", "pillow", "figurine", "trophy",
+                "town", "townscape", "city", "urban", "street", "modern", "interior", "exterior", "props",
+                "palette", "blockbox", "handy", "everycomp", "chipped", "framed", "glass");
 
         // FOOD
         CLASS_PRIORS.put(ModrinthCategory.FOOD, 0.08);
@@ -487,7 +587,9 @@ public final class NaiveBayesTabClassifier {
                 "sweets", "confectionery", "chocolate", "delight", "delights", "farming", "farm",
                 "crop", "crops", "harvest", "fruit", "fruits", "vegetable", "vegetables", "berry",
                 "meat", "cheese", "spice", "spices", "croptopia", "pam", "edible", "eat",
-                "hunger", "nutrition", "dining", "grill", "skillet", "pot", "chef");
+                "hunger", "nutrition", "dining", "grill", "skillet", "pot", "chef",
+                "vineyard", "winery", "brewery", "juice", "cider", "grape", "dish", "ingredient",
+                "liquor", "alcohol", "cocktail", "whiskey", "vodka", "sake", "mead", "rum", "ale", "cookery");
 
         // EQUIPMENT
         CLASS_PRIORS.put(ModrinthCategory.EQUIPMENT, 0.08);
@@ -512,6 +614,7 @@ public final class NaiveBayesTabClassifier {
                 "dragon", "dragons", "dinosaur", "dinosaurs", "pet", "pets", "companion", "companions",
                 "villager", "villagers", "npc", "npcs", "golem", "golems", "spawn", "egg", "eggs",
                 "tame", "breeding", "mount", "mounts", "bird", "birds", "fish", "insect", "bugs",
+                "maid", "entity", "ally", "follower", "hostile", "passive", "creeper",
                 "alexsmobs", "mowzie", "cataclysm", "mutant", "undead", "zombie", "skeleton", "goblin");
 
         // STORAGE
@@ -534,7 +637,7 @@ public final class NaiveBayesTabClassifier {
                 "helicopter", "car", "cars", "truck", "motorcycle", "wagon", "carriage", "glider",
                 "elytra", "jetpack", "balloon", "travel", "teleport", "teleporter", "waystone",
                 "waystones", "portal", "portals", "elevator", "elevators", "escalator", "flight",
-                "flying", "mount", "saddle", "bridge", "road", "roads", "highway", "traffic");
+                "flying", "wing", "wings", "automobile", "asphalt", "mount", "saddle", "bridge", "road", "roads", "highway", "traffic");
 
         // ADVENTURE
         CLASS_PRIORS.put(ModrinthCategory.ADVENTURE, 0.06);
@@ -586,7 +689,7 @@ public final class NaiveBayesTabClassifier {
         CLASS_PRIORS.put(ModrinthCategory.UTILITY, 0.04);
         train(ModrinthCategory.UTILITY, 10.0,
                 "utility", "utilities", "useful", "convenience", "qol", "quality", "torch", "torchmaster",
-                "magnet", "trash", "trashcan", "void", "repair", "anvil", "crafting", "workbench",
+                "magnet", "trash", "trashcan", "repair", "anvil", "crafting", "workbench",
                 "measuring", "tape", "ruler", "light", "lighting", "lantern", "flashlight", "spyglass",
                 "zoom", "clock", "calendar", "clipboard", "book", "guide", "patchouli", "lexicon");
 
